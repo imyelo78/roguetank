@@ -2,16 +2,16 @@
 <!-- ======================================================================
  坦克渲染示范对比页（不上生产，部署后访问 /probe-tank-demo.html）
  ----------------------------------------------------------------------
- 左：r63 现状（纯几何拼装，无贴图）
+ 左：r63 旧版对照（纯几何拼装，无贴图）—— r64 起游戏默认已是右边的改造版
  右：示范改造（程序装甲贴图 + 静态部件合并 + UV 履带）
  实时统计 draw call / 三角形 / Mesh 数 —— 按钮切"只看左/只看右"取各自真实开销。
- 两个 Tank 都从 src/Tank.js 现场实例化：左边不传 fancy，右边 fancy:true。
+ 两个 Tank 都从 src/Tank.js 现场实例化：左边显式 fancy:false（旧版对照），右边 fancy:true（r64 起游戏默认）。
  ====================================================================== -->
 <html lang="zh">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>坦克渲染示范：现状 vs 改造</title>
+<title>坦克渲染示范：旧版 vs 改造版</title>
 <style>
   body { margin: 0; background: #14181d; color: #d8dce2; font: 13px/1.5 system-ui, sans-serif; overflow: hidden; }
   canvas { display: block; }
@@ -39,13 +39,13 @@
     <tr><td>三角形</td><td id="s-tris">–</td></tr>
     <tr><td>Mesh 数</td><td id="s-mesh">–</td></tr>
     <tr><td>FPS（1s 平均）</td><td id="s-fps">–</td></tr>
-    <tr><td>现状车 mesh/可见/位置</td><td id="s-old" style="font-size:11px">–</td></tr>
+    <tr><td>旧版车 mesh/可见/位置</td><td id="s-old" style="font-size:11px">–</td></tr>
     <tr><td>示范车 mesh/可见/位置</td><td id="s-new" style="font-size:11px">–</td></tr>
     <tr><td>示范车行走动画</td><td id="s-spin" style="font-size:11px">–</td></tr>
   </table>
   <div>
     <button id="b-both" class="sel">并排对比</button>
-    <button id="b-old">只看现状</button>
+    <button id="b-old">只看旧版</button>
     <button id="b-new">只看示范版</button>
   </div>
 </div>
@@ -58,7 +58,7 @@
     e.textContent = `JS错误: ${m} @${(s||'').split('/').pop()}:${l}:${c}`;
   };
 </script>
-<div class="tag" id="tagL" style="left: 8%">现状</div>
+<div class="tag" id="tagL" style="left: 8%">旧版</div>
 <div class="tag" id="tagR" style="right: 8%">示范版</div>
 
 <script type="module">

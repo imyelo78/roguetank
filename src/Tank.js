@@ -295,6 +295,28 @@ function makeMats({ body, accent, metal }) {
   };
 }
 
+/**
+ * 敌人 / 旧路径履带的静态链节材质（模块级单例，全场合共享 → 合批不受影响）。
+ * 与玩家 fancy 履带同一张链节图，但不滚：敌人履带滚动没法做——材质 offset 是
+ * 全批次共享的，动一下所有敌人履带一起滚，趴着的车会像在爬。玩家车近距离
+ * 才值得逐车动画，敌人隔着雾看不真切，静态链节已经足够立体。
+ * Node 测试环境（无 document）回退纯色。
+ */
+let _trackMat = null;
+function trackMat() {
+  if (_trackMat) return _trackMat;
+  const tex = trackTexture();
+  if (tex) {
+    const t = tex.clone();
+    t.needsUpdate = true;
+    t.repeat.set(10, 1);                     // 沿履带长度铺 10 节
+    _trackMat = new THREE.MeshStandardMaterial({ map: t, roughness: 0.92, metalness: 0.22 });
+  } else {
+    _trackMat = mat(0x232a31, { roughness: 0.92, metalness: 0.22 });
+  }
+  return _trackMat;
+}
+
 // ======================================================================
 // 行走机构：履带 + 负重轮（负重轮参与滚动动画）
 //
@@ -306,8 +328,8 @@ function makeMats({ body, accent, metal }) {
 function addRunningGear(group, s, mats, hi, wheels) {
   for (const sd of [-1, 1]) {
     const cx = sd * s.tx;
-    // 履带主体
-    add(group, BOX(s.tw, s.th, s.tl), mats.metal, cx, s.th * 0.5 + 0.07, 0, 0, 0, 0, true);
+    // 履带主体：r64 起贴链节图（静态，玩家 fancy 路径另有滚动版）
+    add(group, BOX(s.tw, s.th, s.tl), trackMat(), cx, s.th * 0.5 + 0.07, 0, 0, 0, 0, true);
     if (!hi) continue;
     // 履带内衬（深色，制造厚度感；低细节档省略以省 draw call）
     add(group, BOX(s.tw * 0.7, s.th * 0.9, s.tl * 1.01), mats.dark, cx, s.th * 0.5 + 0.07, 0);
@@ -616,9 +638,11 @@ export class Tank {
 
     // 细节档位：玩家 high（负重轮、机枪、天线、烟幕弹等），敌人 low
     const hi = opts.detail !== 'low';
-    // 示范改造开关（贴图/合并/UV 履带）：显式传参优先；默认关——游戏现状不变，
-    // 示范页显式打开。Node 侧（无 document，贴图造不出来）自动回退旧路径。
-    const fancy = hi && !!opts.fancy && typeof document !== 'undefined';
+    // 示范改造（装甲贴图/部件合并/UV 履带/实例化轮转）：r64 起对高细节车默认开
+    // （玩家车与战役虎式都是 detail:'high'，自动获得）；opts.fancy:false 可显式关。
+    // 敌人与组队队友是 low 细节，不进 fancy，维持合批低成本。
+    // Node 侧（无 document，贴图造不出来）自动回退旧路径。
+    const fancy = hi && opts.fancy !== false && typeof document !== 'undefined';
     // 敌人（chassisId === 'standard'）走低模；其余一律豹式。
     // 注意兜底是 buildBalanced 而不是 buildStandard：宁可多画几个零件，
     // 也不能让玩家的车悄悄变成一个"不是设计稿里那辆"的简模。
