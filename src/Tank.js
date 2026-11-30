@@ -203,37 +203,49 @@ function plateTexture(hex, o = {}) {
   return tex;
 }
 
-/** 履带链节贴图：暗底 + 横肋，RepeatWrapping 沿 U 滚动 */
+/**
+ * 履带链节贴图：暗底 + 亮肋横条 + 中央导向齿 + 泥点，RepeatWrapping 沿 U 滚动。
+ * r65 可见性重做：手机上履带条又窄又暗，64px 低对比贴图在 grazing 角被 mip 糊成
+ * 一条灰带，滚动完全不可读。对策：128px 高对比（亮肋上沿 + 近黑深槽）+ 中央导向
+ * 齿竖脊 + anisotropy 8（侧面几乎永远是 grazing 角，各向异性过滤是可读性的命根）。
+ */
 function trackTexture() {
   if (typeof document === 'undefined') return null;
   const key = 'track';
   if (texCache.has(key)) return texCache.get(key);
-  const S = 64;
+  const S = 128;
   const cv = document.createElement('canvas');
   cv.width = S; cv.height = S;
   const c = cv.getContext('2d');
-  c.fillStyle = '#14181d';
+  c.fillStyle = '#10141a';
   c.fillRect(0, 0, S, S);
-  // 一节链板：亮肋 + 深槽
-  for (let x = 0; x < S; x += 16) {
-    c.fillStyle = '#2b323a';
-    c.fillRect(x, 0, 10, S);
-    c.fillStyle = '#3a424c';
-    c.fillRect(x, 0, 10, 6);
-    c.fillStyle = 'rgba(0,0,0,0.55)';
-    c.fillRect(x + 10, 0, 6, S);
+  // 一节链板（每贴图 4 节）：亮肋 + 近黑深槽 + 上沿高光
+  for (let x = 0; x < S; x += 32) {
+    c.fillStyle = '#39434e';
+    c.fillRect(x + 3, 0, 22, S);
+    c.fillStyle = '#05070a';
+    c.fillRect(x + 25, 0, 7, S);
+    c.fillStyle = '#6b7885';
+    c.fillRect(x + 3, 0, 22, 7);              // 上沿高光，滚动时是主要运动线索
+    c.fillStyle = 'rgba(0,0,0,0.5)';
+    c.fillRect(x + 3, S - 8, 22, 8);          // 下沿阴影，增强立体
+    // 中央导向齿：竖脊贯穿（对应履带上的导向凸起）
+    c.fillStyle = '#2b333c';
+    c.fillRect(x + 10, 0, 8, S);
+    c.fillStyle = '#4c5763';
+    c.fillRect(x + 11, 0, 3, S);
   }
   // 泥点
   const R = mulberry32(0x99);
-  for (let i = 0; i < 20; i++) {
+  for (let i = 0; i < 26; i++) {
     c.fillStyle = `rgba(52,44,30,${0.15 + R() * 0.2})`;
-    c.fillRect(R() * S, R() * S, 2 + R() * 5, 2 + R() * 5);
+    c.fillRect(R() * S, R() * S, 3 + R() * 7, 3 + R() * 7);
   }
   const tex = new THREE.CanvasTexture(cv);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.anisotropy = 4;
+  tex.anisotropy = 8;
   texCache.set(key, tex);
   return tex;
 }
@@ -293,6 +305,58 @@ function makeMats({ body, accent, metal }) {
     wheel: mat(0x252b31, { roughness: 0.86, metalness: 0.3 }),
     glass: mat(0x9fe3f5, { emissive: 0x2d7d99, emissiveIntensity: 0.85, roughness: 0.28, metalness: 0.4 }),
   };
+}
+
+/**
+ * 负重轮专用材质对（模块级单例，轮色与阵营无关）：
+ * 均匀深色圆柱绕自身轴转，剪影完全不变——这是手机上"看不到轮子转"的根因。
+ *   端面 → 螺栓轮毂贴图（放射状标记，转动时肉眼可见）
+ *   侧面 → flatShading：12 边形棱面随转动受光变化
+ * CylinderGeometry 分组 = [侧面, 端面A, 端面B]，传材质数组即可各用各的
+ * （实例批随之变 2 次 draw call，总预算仍远低于旧版逐 Mesh 路径）。
+ */
+let _wheelMats = null;
+function wheelMats() {
+  if (_wheelMats) return _wheelMats;
+  const side = new THREE.MeshStandardMaterial({
+    color: 0x2e363d, roughness: 0.82, metalness: 0.3, flatShading: true,
+  });
+  let cap = side;
+  if (typeof document !== 'undefined') {
+    const S = 128;
+    const cv = document.createElement('canvas');
+    cv.width = S; cv.height = S;
+    const c = cv.getContext('2d');
+    const cc = S / 2;
+    // 胎面外环（暗）→ 轮辋环（亮）→ 6 颗螺栓 → 中心毂盖
+    c.fillStyle = '#14181d';
+    c.fillRect(0, 0, S, S);
+    c.beginPath();
+    c.arc(cc, cc, S * 0.36, 0, Math.PI * 2);
+    c.fillStyle = '#3d464f';
+    c.fill();
+    c.beginPath();
+    c.arc(cc, cc, S * 0.33, 0, Math.PI * 2);
+    c.fillStyle = '#2a3138';
+    c.fill();
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      c.beginPath();
+      c.arc(cc + Math.cos(a) * S * 0.24, cc + Math.sin(a) * S * 0.24, S * 0.055, 0, Math.PI * 2);
+      c.fillStyle = '#697581';
+      c.fill();
+    }
+    c.beginPath();
+    c.arc(cc, cc, S * 0.1, 0, Math.PI * 2);
+    c.fillStyle = '#454f59';
+    c.fill();
+    const tex = new THREE.CanvasTexture(cv);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 8;
+    cap = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.8, metalness: 0.32 });
+  }
+  _wheelMats = [side, cap, cap];   // 侧面 / 端面A / 端面B
+  return _wheelMats;
 }
 
 /**
@@ -361,7 +425,7 @@ function buildBalanced(group, s, mats, hi, fancy) {
     const texL = trackTexture();
     const texR = texL.clone();
     texR.needsUpdate = true;
-    const ribs = 8;                                  // 沿履带长度的链节重复数
+    const ribs = 12;                                 // 沿履带长度的链节重复数（r65 密化，流速更可读）
     const perMeter = ribs / s.tl;                    // 每米滚过的链节数
     texL.repeat.set(ribs, 1);
     texR.repeat.set(ribs, 1);
@@ -389,7 +453,7 @@ function buildBalanced(group, s, mats, hi, fancy) {
       specs.push({ x, y: wy, z: z0 - 0.06, r: s.wr * 1.22 });   // 后诱导轮
     }
     const wheelMesh = new THREE.InstancedMesh(
-      CYLX(s.wr, s.wr, s.tw * 0.42, 12), mats.wheel, specs.length
+      CYLX(s.wr, s.wr, s.tw * 0.42, 12), wheelMats(), specs.length
     );
     wheelMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     group.add(wheelMesh);
