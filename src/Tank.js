@@ -43,6 +43,9 @@ function basicMat(color) {
 }
 
 const BOX = (w, h, d) => geo(`b:${w}:${h}:${d}`, () => new THREE.BoxGeometry(w, h, d));
+
+/** 实例化轮子每帧写矩阵用的复用 dummy（单线程，一个够用） */
+const _wheelDummy = new THREE.Object3D();
 /** 轴向 X 的圆柱（负重轮） */
 const CYLX = (r1, r2, h, seg) => geo(`cx:${r1}:${r2}:${h}:${seg}`, () => {
   const g = new THREE.CylinderGeometry(r1, r2, h, seg);
@@ -330,9 +333,9 @@ function addRunningGear(group, s, mats, hi, wheels) {
 function buildBalanced(group, s, mats, hi, fancy) {
   const wheels = [];
   let tracks = null;
+  let wheelBatch = null;
 
   if (fancy) {
-    // ---- 履带：贴图链节，滚动用 UV offset（代替 16 个轮子逐个转）----
     const texL = trackTexture();
     const texR = texL.clone();
     texR.needsUpdate = true;
@@ -347,21 +350,39 @@ function buildBalanced(group, s, mats, hi, fancy) {
     }
     tracks = { L: texL, R: texR, perMeter };
 
-    // ---- 负重轮：每侧 8 个焊成一个几何体（不转，滚动感由履带贴图负责）----
+    // ---- 负重轮：单批 InstancedMesh（20 个轮子 1 次 draw call），按里程转 ----
+    // 之前焊成整体省 draw call，代价是轮子不动；改成实例化后轮转 + 履带滚一起到位，
+    // 帧成本：每帧 20 次矩阵写入 + 1 次提交（对照焊死 = 1 次提交但不转，逐 Mesh = 18 次）。
+    const wx = s.tx + s.tw * 0.5 - 0.035;
+    const wy = s.wr + 0.12;
+    const z0 = -s.tl * 0.5 + 0.44;
+    const z1 = s.tl * 0.5 - 0.44;
+    const specs = [];
     for (const sd of [-1, 1]) {
-      const wx = sd * (s.tx + s.tw * 0.5 - 0.035);
-      const wy = s.wr + 0.12;
-      const z0 = -s.tl * 0.5 + 0.44;
-      const z1 = s.tl * 0.5 - 0.44;
-      const parts = [];
+      const x = sd * wx;
       for (let i = 0; i < s.n; i++) {
-        const zz = z0 + ((z1 - z0) * i) / (s.n - 1);
-        parts.push({ g: CYLX(s.wr, s.wr, s.tw * 0.42, 12), x: wx, y: wy, z: zz });
+        specs.push({ x, y: wy, z: z0 + ((z1 - z0) * i) / (s.n - 1), r: s.wr });
       }
-      parts.push({ g: CYLX(s.wr * 1.22, s.wr * 1.22, s.tw * 0.42, 12), x: wx, y: wy, z: z1 + 0.06 });
-      parts.push({ g: CYLX(s.wr * 1.22, s.wr * 1.22, s.tw * 0.42, 12), x: wx, y: wy, z: z0 - 0.06 });
-      add(group, mergeParts(parts), mats.wheel, 0, 0, 0);
+      specs.push({ x, y: wy, z: z1 + 0.06, r: s.wr * 1.22 });   // 前诱导轮
+      specs.push({ x, y: wy, z: z0 - 0.06, r: s.wr * 1.22 });   // 后诱导轮
     }
+    const wheelMesh = new THREE.InstancedMesh(
+      CYLX(s.wr, s.wr, s.tw * 0.42, 12), mats.wheel, specs.length
+    );
+    wheelMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    group.add(wheelMesh);
+    // 摆位首帧就写好（车不动时轮子也在正确的位置上）
+    const dummy = new THREE.Object3D();
+    for (let i = 0; i < specs.length; i++) {
+      const sp = specs[i];
+      dummy.position.set(sp.x, sp.y, sp.z);
+      dummy.scale.setScalar(sp.r / s.wr);              // 诱导轮大 22%，用缩放表达
+      dummy.rotation.set(0, 0, 0);
+      dummy.updateMatrix();
+      wheelMesh.setMatrixAt(i, dummy.matrix);
+    }
+    wheelMesh.instanceMatrix.needsUpdate = true;
+    wheelBatch = { mesh: wheelMesh, specs, baseR: s.wr };
   } else {
     addRunningGear(group, s, mats, hi, wheels);
   }
@@ -455,7 +476,7 @@ function buildBalanced(group, s, mats, hi, fancy) {
   // 被放到 0.52，而它的塔顶在 0.6，整块埋进塔体里，灯直接消失。
   // 塔中心 (-0.3, 0.5, -0.16)、高 0.2 → 顶面 0.6；舱盖中心 0.63、厚 0.07，
   // 底面 0.595 与顶面重叠 0.005，任何角度都没缝。
-  return { turret, muzzle, wheels, wheelRadius: s.wr, lampSeat: { x: -0.3, y: 0.63, z: -0.16 }, tracks };
+  return { turret, muzzle, wheels, wheelRadius: s.wr, lampSeat: { x: -0.3, y: 0.63, z: -0.16 }, tracks, wheelBatch };
 }
 
 // ======================================================================
@@ -609,6 +630,7 @@ export class Tank {
     this.wheels = parts.wheels;
     this.wheelRadius = parts.wheelRadius || 0.26;
     this._tracks = parts.tracks || null;
+    this._wheelBatch = parts.wheelBatch || null;
     // 炮塔静止位置（后座动画以此为基准；猎手型战斗室本身有 z 偏移）
     this.turretBaseZ = this.turret.position.z;
 
@@ -745,13 +767,30 @@ export class Tank {
     }
     this.turret.position.z = this.turretBaseZ - (this.recoilT / 0.12) * 0.32;
 
-    // 负重轮随行驶里程滚动；fancy 车没有轮子动画，改滚履带贴图
+    // 负重轮随行驶里程滚动；fancy 车走实例批（20 轮 1 次提交）+ 履带贴图双轨
     const dOdo = this.odometer - this._lastOdo;
     if (dOdo !== 0) {
       this._lastOdo = this.odometer;
       if (this.wheels.length) {
         this.wheelSpin += dOdo / this.wheelRadius;
         for (let i = 0; i < this.wheels.length; i++) this.wheels[i].rotation.x = this.wheelSpin;
+      }
+      if (this._wheelBatch) {
+        // 角速度与逐 Mesh 路径同一套语义：angle = 里程 ÷ 轮半径。
+        // 每帧 20 次矩阵写入（一个 dummy 复用），换 1 次 draw call 的整批轮子，
+        // CPU 开销连特效粒子的零头都不到。
+        this.wheelSpin += dOdo / this._wheelBatch.baseR;
+        const wb = this._wheelBatch;
+        const dummy = _wheelDummy;
+        for (let i = 0; i < wb.specs.length; i++) {
+          const sp = wb.specs[i];
+          dummy.position.set(sp.x, sp.y, sp.z);
+          dummy.scale.setScalar(sp.r / wb.baseR);
+          dummy.rotation.set(this.wheelSpin, 0, 0);
+          dummy.updateMatrix();
+          wb.mesh.setMatrixAt(i, dummy.matrix);
+        }
+        wb.mesh.instanceMatrix.needsUpdate = true;
       }
       if (this._tracks) {
         const p = (this.odometer * this._tracks.perMeter) % 1;

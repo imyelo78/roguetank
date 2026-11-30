@@ -41,6 +41,7 @@
     <tr><td>FPS（1s 平均）</td><td id="s-fps">–</td></tr>
     <tr><td>现状车 mesh/可见/位置</td><td id="s-old" style="font-size:11px">–</td></tr>
     <tr><td>示范车 mesh/可见/位置</td><td id="s-new" style="font-size:11px">–</td></tr>
+    <tr><td>示范车行走动画</td><td id="s-spin" style="font-size:11px">–</td></tr>
   </table>
   <div>
     <button id="b-both" class="sel">并排对比</button>
@@ -160,6 +161,10 @@ function loop(now) {
   };
   $('s-old').textContent = diag(legacy);
   $('s-new').textContent = diag(fancy);
+  // 行走机构动画读数：里程、轮转角（rad，对 2π 取余）、履带 UV 偏移——
+  // 三个数随时间变 = 轮在转、履带在滚（静止截图看不出来，靠数值证明）
+  $('s-spin').textContent =
+    `里程 ${fancy.odometer.toFixed(1)}m ｜ 轮转角 ${(fancy.wheelSpin % (Math.PI * 2)).toFixed(2)} rad ｜ 履带UV ${fancy._tracks ? fancy._tracks.L.offset.x.toFixed(3) : '–'}`;
 
   // 标签跟随车辆
   const put = (el, tank) => {
