@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+<title>触控诊断探针（roguetank）</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; overflow: hidden; }
+  body {
+    background: #0a0e12; color: #cfd8dc; font: 13px/1.45 "PingFang SC", "Microsoft YaHei", monospace;
+    user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+    touch-action: none; overscroll-behavior: none;
+  }
+  #top { padding: 8px 10px 6px; font-size: 11px; color: #78909c; border-bottom: 1px solid #1c2630; }
+  #top b { color: #cfd8dc; font-weight: 600; }
+  #fps { color: #66bb6a; }
+  #counters {
+    display: grid; grid-template-columns: repeat(8, 1fr); gap: 4px; padding: 8px 10px 0;
+  }
+  .cnt { background: #11181f; border: 1px solid #1c2630; border-radius: 6px; padding: 4px 2px; text-align: center; }
+  .cnt b { display: block; font-size: 15px; color: #eceff1; }
+  .cnt span { font-size: 9px; color: #78909c; }
+  .cnt.hot { border-color: #e57342; }
+  .cnt.hot b { color: #ffab91; }
+  #fingers { display: flex; gap: 6px; padding: 8px 10px 0; flex-wrap: wrap; }
+  .fg { background: #11181f; border: 1px solid #1c2630; border-radius: 6px; padding: 4px 8px; font-size: 11px; }
+  .fg.stale { border-color: #e57342; color: #ffab91; }
+  .fg.ok { border-color: #4caf50; }
+  #verdict { margin: 8px 10px 0; padding: 8px 10px; background: #10151b; border: 1px solid #263238; border-radius: 8px; font-size: 12px; min-height: 40px; }
+  #verdict b { color: #ffcc80; }
+  #verdict .bad { color: #ef5350; }
+  #verdict .good { color: #66bb6a; }
+  #opts { padding: 8px 10px 0; display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; }
+  #opts label { display: flex; align-items: center; gap: 5px; color: #b0bec5; }
+  #log {
+    position: absolute; left: 10px; right: 10px; top: 46%;
+    bottom: 148px; overflow-y: auto; font-size: 10px; line-height: 1.5;
+    background: #0d1218; border: 1px solid #1c2630; border-radius: 8px; padding: 6px 8px;
+    touch-action: pan-y;
+  }
+  .t-ts { color: #4fc3f7; } .t-tm { color: #81c784; } .t-te { color: #b0bec5; }
+  .t-tc { color: #ef5350; font-weight: bold; } .t-pd { color: #f06292; }
+  .t-pm { color: #a1887f; } .t-pu { color: #90a4ae; } .t-pc { color: #ef5350; font-weight: bold; }
+  .t-other { color: #546e7a; }
+  #stage { position: absolute; left: 0; right: 0; bottom: 0; top: 54%; pointer-events: none; }
+  .pad {
+    position: absolute; width: 120px; height: 120px; border-radius: 50%;
+    border: 2px dashed rgba(93, 202, 165, .5); background: rgba(4, 52, 44, .18);
+    display: flex; align-items: center; justify-content: center; text-align: center;
+    font-size: 11px; color: #80cbc4;
+  }
+  .pad.grabbed { border-style: solid; border-color: #5dcaa5; background: rgba(93, 202, 165, .25); color: #e0f2f1; }
+  #padL { left: 24px; bottom: 16px; }
+  #padR { right: 24px; bottom: 16px; border-color: rgba(255, 166, 61, .5); color: #ffcc80; }
+  #padR.grabbed { border-color: #ffa726; background: rgba(255, 167, 38, .22); }
+</style>
+</head>
+<body>
+<div id="top">
+  UA: <b id="ua"></b><br />
+  maxTouchPoints: <b id="mtp"></b> · 视口 <b id="vp"></b> · dpr <b id="dpr"></b> · FPS <b id="fps">--</b>
+</div>
+<div id="counters"></div>
+<div id="fingers"></div>
+<div id="verdict">按住左圈不动 → 再按住右圈 → 观察 3 秒。两边都要保持按住，然后看这里。</div>
+<div id="opts">
+  <label><input type="checkbox" id="optCap" /> 修复① capture 层全拦</label>
+  <label><input type="checkbox" id="optGes" /> 修复② 捏合手势拦截</label>
+  <label><input type="checkbox" id="optMenu" /> 修复③ 菜单事件拦截</label>
+</div>
+<div id="log"></div>
+<div id="stage">
+  <div class="pad" id="padL">左手<br />按住</div>
+  <div class="pad" id="padR">右手<br />按住开火</div>
+</div>
+<script>
+(() => {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  $('ua').textContent = navigator.userAgent.slice(0, 110);
+  $('mtp').textContent = navigator.maxTouchPoints ?? '?';
+  const setVp = () => { $('vp').textContent = innerWidth + 'x' + innerHeight; };
+  setVp(); addEventListener('resize', setVp);
+  $('dpr').textContent = devicePixelRatio;
+
+  // ---- 计数器 ----
+  const KINDS = [
+    ['ts', 'touchstart'], ['tm', 'touchmove'], ['te', 'touchend'], ['tc', 'touchcancel'],
+    ['pd', 'pointerdown'], ['pm', 'pointermove'], ['pu', 'pointerup'], ['pc', 'pointercancel'],
+  ];
+  const cnt = {}; const cntEl = {};
+  for (const [k, label] of KINDS) {
+    cnt[k] = 0;
+    const d = document.createElement('div');
+    d.className = 'cnt';
+    d.innerHTML = `<b>0</b><span>${label}</span>`;
+    $('counters').appendChild(d);
+    cntEl[k] = d.firstChild;
+  }
+  const bump = (k) => { cnt[k]++; cntEl[k].textContent = cnt[k]; };
+
+  // ---- 手指状态 ----
+  const fingers = new Map();   // id -> {el, lastT, grab, lastKind}
+  const fgBox = (id) => {
+    let f = fingers.get(id);
+    if (!f) {
+      const d = document.createElement('div');
+      d.className = 'fg'; d.textContent = `#${id}`;
+      $('fingers').appendChild(d);
+      f = { el: d, lastT: performance.now(), grab: null };
+      fingers.set(id, f);
+    }
+    return f;
+  };
+  setInterval(() => {
+    const now = performance.now();
+    for (const [id, f] of fingers) {
+      if (f.grab === null) continue;   // 已抬手的不标
+      const age = now - f.lastT;
+      f.el.classList.toggle('stale', age > 150);
+      f.el.textContent = `#${id} ${f.grab} ${Math.round(age)}ms前`;
+    }
+  }, 100);
+
+  // ---- 摇杆可视化 ----
+  const padL = $('padL'), padR = $('padR');
+  const inPad = (el, x, y) => {
+    const r = el.getBoundingClientRect();
+    const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+    return Math.hypot(x - cx, y - cy) <= r.width / 2 + 30;
+  };
+
+  // ---- 日志 ----
+  const logEl = $('log');
+  const log = (cls, text) => {
+    const d = document.createElement('div');
+    d.className = cls;
+    d.textContent = `${(performance.now() / 1000).toFixed(2)} ${text}`;
+    logEl.prepend(d);
+    while (logEl.childElementCount > 44) logEl.lastChild.remove();
+  };
+
+  // ---- 自动诊断 ----
+  const st = { twoStart: 0, cancelsTwo: 0, secondDownSeen: false, bothMoveSeen: false, oneMoveOnly: 0, moveSamples: 0 };
+  const verdict = (html) => { $('verdict').innerHTML = html; };
+  setInterval(() => {
+    const held = [...fingers.entries()].filter(([, f]) => f.grab !== null);
+    if (held.length >= 2) {
+      const out = [];
+      out.push(st.cancelsTwo > 0
+        ? `<span class="bad">✗ 双指期间出现 ${st.cancelsTwo} 次 cancel——浏览器手势抢走了事件流</span>`
+        : '<span class="good">✓ 双指期间无 cancel</span>');
+      out.push(st.secondDownSeen
+        ? '<span class="good">✓ 第二指的 down 事件已送达</span>'
+        : '<span class="bad">✗ 第二指的 down 事件未送达</span>');
+      out.push(st.moveSamples === 0
+        ? '（双指期间还没有 move 采样——两指都动一动再看）'
+        : (st.bothMoveSeen
+          ? `<span class="good">✓ move 双指都投递（${st.moveSamples} 次采样）</span>`
+          : `<span class="bad">✗ move 只投递一根手指（${st.oneMoveOnly}/${st.moveSamples}）</span>`));
+      verdict(out.join('<br />'));
+    }
+  }, 250);
+
+  // ---- 修复开关 ----
+  const optCap = $('optCap'), optGes = $('optGes'), optMenu = $('optMenu');
+  // ① capture 层：任何手指按下期间，touchmove 一律 preventDefault（capture 先于一切页面逻辑）
+  let capOn = false;
+  const capBlock = (e) => { if (capOn && fingers.size) e.preventDefault(); };
+  window.addEventListener('touchmove', capBlock, { capture: true, passive: false });
+  optCap.onchange = () => { capOn = optCap.checked; };
+  // ② iOS 式捏合手势（Android 内核上无害）
+  const gesBlock = (e) => { if (optGes.checked) e.preventDefault(); };
+  ['gesturestart', 'gesturechange', 'gestureend'].forEach((t) =>
+    document.addEventListener(t, gesBlock, { passive: false }));
+  // ③ 菜单类事件
+  const menuBlock = (e) => { if (optMenu.checked) e.preventDefault(); };
+  ['contextmenu', 'selectstart'].forEach((t) => document.addEventListener(t, menuBlock));
+
+  // ---- 主监听（复刻游戏：window 级 passive:false + preventDefault）----
+  window.addEventListener('touchstart', (e) => {
+    bump('ts'); log('t-ts', `touchstart changed=[${[...e.changedTouches].map((t) => t.identifier)}]`);
+    e.preventDefault();
+    for (const t of e.changedTouches) {
+      const f = fgBox(t.identifier);
+      f.lastT = performance.now();
+      f.grab = inPad(padL, t.clientX, t.clientY) ? '左手' : inPad(padR, t.clientX, t.clientY) ? '右手' : '屏幕';
+      if (f.grab === '右手') {
+        st.secondDownSeen = [...fingers.values()].some((x) => x.grab === '左手') || st.secondDownSeen || fingers.size > 1;
+        if (fingers.size > 1) st.twoStart = performance.now();
+      }
+      if (f.grab === '左手') padL.classList.add('grabbed');
+      if (f.grab === '右手') padR.classList.add('grabbed');
+    }
+  }, { passive: false });
+
+  window.addEventListener('touchmove', (e) => {
+    bump('tm');
+    const ids = [...e.changedTouches].map((t) => t.identifier);
+    const held = [...fingers.entries()].filter(([, f]) => f.grab !== null).map(([id]) => id);
+    log('t-tm', `touchmove changed=[${ids}] held=[${held}]`);
+    for (const t of e.changedTouches) {
+      const f = fingers.get(t.identifier);
+      if (f) f.lastT = performance.now();
+    }
+    if (held.length >= 2) {
+      st.moveSamples++;
+      const heldSet = new Set(held);
+      if (ids.some((id) => heldSet.has(id))) {
+        if (ids.length >= 2 || st._lastMoveId && st._lastMoveId !== ids[0]) st.bothMoveSeen = true;
+        st._lastMoveId = ids[0];
+      } else st.oneMoveOnly++;
+    }
+  }, { passive: false });
+
+  const upHandler = (kind) => (e) => {
+    bump(kind === 'touchend' ? 'te' : 'tc');
+    log(kind === 'touchcancel' ? 't-tc' : 't-te',
+      `${kind} changed=[${[...e.changedTouches].map((t) => t.identifier)}]` +
+      (kind === 'touchcancel' ? ' ← 事件流被浏览器取消！' : ''));
+    if (kind === 'touchcancel' && fingers.size >= 2) st.cancelsTwo++;
+    for (const t of e.changedTouches) {
+      const f = fingers.get(t.identifier);
+      if (f) f.lastT = performance.now();
+    }
+    const alive = new Set();
+    for (const t of e.touches) alive.add(t.identifier);
+    for (const [id, f] of fingers) {
+      if (!alive.has(id)) { f.grab = null; f.el.classList.remove('stale'); f.el.textContent = `#${id} 已抬手`; }
+    }
+    let l = false, r = false;
+    for (const t of e.touches) {
+      if (inPad(padL, t.clientX, t.clientY)) l = true;
+      if (inPad(padR, t.clientX, t.clientY)) r = true;
+    }
+    padL.classList.toggle('grabbed', l);
+    padR.classList.toggle('grabbed', r);
+  };
+  window.addEventListener('touchend', upHandler('touchend'), { passive: false });
+  window.addEventListener('touchcancel', upHandler('touchcancel'), { passive: false });
+
+  // ---- pointer 对照组 ----
+  window.addEventListener('pointerdown', (e) => { bump('pd'); log('t-pd', `pointerdown id=${e.pointerId} type=${e.pointerType}`); }, { passive: false });
+  window.addEventListener('pointermove', (e) => {
+    if (e.pointerType === 'mouse') return;
+    bump('pm');
+    if (cnt.pm % 20 === 1) log('t-pm', `pointermove id=${e.pointerId}（每 20 条记 1 条）`);
+  }, { passive: false });
+  window.addEventListener('pointerup', (e) => { bump('pu'); log('t-pu', `pointerup id=${e.pointerId}`); }, { passive: false });
+  window.addEventListener('pointercancel', (e) => { bump('pc'); log('t-pc', `pointercancel id=${e.pointerId} ← 被取消！`); }, { passive: false });
+
+  // ---- FPS ----
+  let frames = 0, last = performance.now();
+  const tick = () => {
+    frames++;
+    const now = performance.now();
+    if (now - last >= 1000) {
+      $('fps').textContent = Math.round((frames * 1000) / (now - last));
+      frames = 0; last = now;
+    }
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+
+  log('t-other', '探针就绪：先按住左圈 → 保持 → 再按住右圈 → 两指都动一动');
+})();
+</script>
+</body>
+</html>
