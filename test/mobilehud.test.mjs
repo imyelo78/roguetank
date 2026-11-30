@@ -86,7 +86,7 @@ const has = (src, selector) => src.includes(selector);
   const collapsed = [
     '.hud-stats',
     '#terrain-chip',
-    '#modifier',
+
     '#chips',
     '.weapon-line',
     '#room-chip',
@@ -124,7 +124,7 @@ const has = (src, selector) => src.includes(selector);
 
 // ---------------------------------------------------------------- [4] 展开态
 {
-  for (const sel of ['.hud-stats', '#terrain-chip', '#modifier']) {
+  for (const sel of ['.hud-stats', '#terrain-chip']) {
     const body = decl(cssClean, `body.is-touch #app.playing.peek-on ${sel}`);
     assert.match(body, /opacity: 1/, `${sel} 展开后应恢复可见`);
     assert.match(body, /transform: none/, `${sel} 展开后应回到原位`);

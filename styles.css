@@ -353,18 +353,6 @@ html, body {
 .terrain-chip.slow { color: #ffc98a; border-color: rgba(255, 166, 61, .42); }
 .terrain-chip.fast { color: #a8e0a0; border-color: rgba(150, 220, 140, .3); }
 
-/* 挑战词条标签 */
-.modifier {
-  display: block;
-  width: fit-content;
-  margin: 6px auto 0;
-  font-size: 11px;
-  letter-spacing: .04em;
-  color: var(--amber-soft);
-  background: rgba(255, 166, 61, .1);
-  border: 1px solid rgba(255, 166, 61, .25);
-  border-radius: 6px;
-  padding: 3px 10px;
 }
 
 .wave-chip {
@@ -2585,7 +2573,6 @@ body.is-touch #app.playing .boss-track { height: 6px; }
 /* ---- 2. 收起：默认滑出边界 / 折成 0 高 ---- */
 body.is-touch #app.playing .hud-stats,
 body.is-touch #app.playing #terrain-chip,
-body.is-touch #app.playing #modifier,
 body.is-touch #app.playing #chips,
 body.is-touch #app.playing .weapon-line,
 body.is-touch #app.playing #room-chip {
@@ -2594,8 +2581,7 @@ body.is-touch #app.playing #room-chip {
 
 /* 顶部往外滑：translateY(-160%) 足够连阴影一起移出上边界 */
 body.is-touch #app.playing:not(.peek-on) .hud-stats,
-body.is-touch #app.playing:not(.peek-on) #terrain-chip,
-body.is-touch #app.playing:not(.peek-on) #modifier {
+body.is-touch #app.playing:not(.peek-on) #terrain-chip {
   opacity: 0;
   transform: translateY(-160%);
   pointer-events: none;
@@ -2618,8 +2604,7 @@ body.is-touch #app.playing:not(.peek-on) #room-chip {
 
 /* ---- 3. 展开态：恢复（过渡对称，5 秒后自动收回） ---- */
 body.is-touch #app.playing.peek-on .hud-stats,
-body.is-touch #app.playing.peek-on #terrain-chip,
-body.is-touch #app.playing.peek-on #modifier { opacity: 1; transform: none; }
+body.is-touch #app.playing.peek-on #terrain-chip { opacity: 1; transform: none; }
 body.is-touch #app.playing.peek-on #chips,
 body.is-touch #app.playing.peek-on .weapon-line {
   max-height: 60px;

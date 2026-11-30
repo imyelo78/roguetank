@@ -90,7 +90,6 @@ export class HUD {
     this.bossFill = $('boss-fill');
     this._bossKind = null;
 
-    this.modifierEl = $('modifier');
     this.terrainEl = $('terrain-chip');
     this.terrainDot = $('terrain-dot');
     this.terrainName = $('terrain-name');
@@ -1286,15 +1285,6 @@ export class HUD {
         : `${diff ? diff.name + '难度 · ' : ''}时间耗尽。这场突袭的历史窗口只有二十几分钟，之后英军重新组织了防线，单车突入的机会再也没有出现。`;
   }
 
-  setModifier(mod) {
-    if (!this.modifierEl) return;
-    if (mod && mod.id) {
-      this.modifierEl.textContent = `${mod.icon} ${mod.name} · ${mod.desc}`;
-      this.modifierEl.classList.remove('hidden');
-    } else {
-      this.modifierEl.classList.add('hidden');
-    }
-  }
   // 下面三个（以及 setWave）每帧被主循环调用：textContent 写入即使值没变
   // 也会触发 DOM 文本节点失效，战斗中是纯浪费，统一加脏检查。
   setLeft(n) {

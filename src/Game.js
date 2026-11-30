@@ -13,7 +13,6 @@ import { WEAPONS, resolveWeapon } from './weapons.js';
 import { CHASSIS, CHASSIS_TABLE, normalizeChassisId } from './chassis.js';
 import { followStep, validateFollow } from './core/camera.js';
 import { HIT_TOP, AIM_BODY_Y, FLAT_SLOPE } from './core/aim.js';
-import { rollModifier, MODIFIER_DEFAULTS } from './modifiers.js';
 import { Sound } from './sound.js';
 import { todayKey, loadCallsign, submitScore, flushPending } from './daily.js';
 import { R, Rng, randomSeed } from './rng.js';
@@ -113,7 +112,6 @@ export class Game {
 
     this.stats = createStats();
     this.chassisId = 'panther';
-    this.mods = { ...MODIFIER_DEFAULTS };
     this.sound = new Sound();
     this.upgradeCounts = {};
     this.choices = [];
@@ -801,18 +799,8 @@ export class Game {
     this._clearField();
     this._resetRun();
 
-    // 本局挑战词条
-    this.mods = rollModifier();
-    this.stats.fireRateMul *= this.mods.fireRateMul;
-    // 词条改的是雾的"基准距离"，画质档位再乘系数——两层互不覆盖
-    if (this.mods.fogNear) {
-      this.scene.fog.near = this.mods.fogNear * this.quality.fogMul;
-      this.scene.fog.far = this.mods.fogFar * this.quality.fogMul;
-    } else {
-      this.scene.fog.near = FOG_BASE.near * this.quality.fogMul;
-      this.scene.fog.far = FOG_BASE.far * this.quality.fogMul;
-    }
-    this.hud.setModifier(this.mods);
+    this.scene.fog.near = FOG_BASE.near * this.quality.fogMul;
+    this.scene.fog.far = FOG_BASE.far * this.quality.fogMul;
 
     this._resetPlayer();
     this.camera.position.set(PLAYER_START.x, CAM_HEIGHT, PLAYER_START.z + CAM_BACK);
@@ -837,7 +825,7 @@ export class Game {
     this.aimMarker.visible = true;
     this.camera.lookAt(this.camLook);
     const c = CHASSIS[this.chassisId];
-    this.hud.showMessage(`${c.name} · 出击 ｜ ${this.mods.icon} ${this.mods.name} · ${this.mods.desc}`, 2.6);
+    this.hud.showMessage(`${c.name} · 出击`, 2.6);
     this.startWave(1);
   }
 
@@ -965,7 +953,6 @@ export class Game {
     this.sound.unlock();
     this.sound.startMusic();
     this.sound.fanfare();
-    this.hud.setModifier(null);
     this.hud.setHealth(this.player.hp, this.player.maxHp);
     this.hud.showCampaign(BATTLE, BATTLE_OBJECTIVE, diff);
     this.hud.startPlaying();
@@ -1075,7 +1062,6 @@ export class Game {
     this.zones = [];
     this.zoneVis?.sync?.(this.zones);
     this.hud.hideBossBar();
-    this.hud.setModifier(null);
     this.hud.setLeft(0);
     this.hud.renderChips([]);
 
@@ -1161,7 +1147,7 @@ export class Game {
     // 用的是碰撞表，晚一步就会出现"第 6 波的兵生成在第 1 波的墙里"。
     this._enterZone(zoneForWave(n));
     const bossWave = n % 5 === 0;
-    const eliteWave = !bossWave && (n % 5 === 3 || this.mods.eliteEveryWave);
+    const eliteWave = !bossWave && n % 5 === 3;
     // 战场扩大到 200×200 后，每波追加少量敌人，避免密度被摊薄。
     // r42：前 7 波不变；第 8 波起增速放缓（2.5/波 → 1.4/波），
     // 省下的数量折成单体血量（5%/波，封顶 +30%）——与联机 (core/world.js) 同一条曲线。
@@ -1170,7 +1156,7 @@ export class Game {
       : Math.round(19 + (n - 7) * 1.4)) - (n % 5 === 3 ? 2 : 0);
     const hpBoost = n <= 7 ? 1 : 1 + Math.min(0.30, (n - 7) * 0.05);
     const count = base;
-    const hp = Math.round((55 + n * 14) * this.mods.enemyHpMul * hpBoost);
+    const hp = Math.round((55 + n * 14) * hpBoost);
     const speed = 8.5 + Math.min(4.5, n * 0.6);
     const chargers = n >= 2 && !bossWave ? Math.min(6, Math.floor(n / 2)) : 0;
 
@@ -2074,22 +2060,22 @@ export class Game {
           this.enemies.splice(this.enemies.indexOf(o), 1);
         }
       }
-      this.score += Math.round((1200 + this.wave * 80) * this.mods.killScoreMul);
+      this.score += 1200 + this.wave * 80;
       this.shake = Math.max(this.shake, 0.85);
       this.hud.showMessage(`${enemy.bossName} 已击破`, 1.8);
       this.hud.hideBossBar();
     } else if (enemy.isElite) {
-      this.score += Math.round((450 + this.mods.eliteScoreBonus) * this.mods.killScoreMul);
+      this.score += 450;
       this.shake = Math.max(this.shake, 0.3);
-      this.hud.showMessage(`精英击破  +${Math.round((450 + this.mods.eliteScoreBonus) * this.mods.killScoreMul)}`, 1.1);
+      this.hud.showMessage('精英击破  +450', 1.1);
     } else {
       // M3 新敌人基础分：无人机 150 / 炮台 250 / 补给车 250 / 重盾兵 180 / 普通 100
       const base = { drone: 150, turret: 250, support: 250, shield: 180 }[enemy.type] || 100;
-      this.score += Math.round(base * this.mods.killScoreMul);
+      this.score += base;
       this.shake = Math.max(this.shake, 0.12);
       if (base >= 180) {
         const names = { drone: '无人机', turret: '炮台', support: '补给车', shield: '重盾兵' };
-        this.hud.showMessage(`${names[enemy.type]}击破  +${Math.round(base * this.mods.killScoreMul)}`, 0.9);
+        this.hud.showMessage(`${names[enemy.type]}击破  +${base}`, 0.9);
       }
     }
 
@@ -2149,7 +2135,7 @@ export class Game {
     this._clearHazards();
     this.hud.hideBossBar();
 
-    const bonus = Math.round((150 + this.wave * 25) * this.mods.waveBonusMul);
+    const bonus = 150 + this.wave * 25;
     this.score += bonus;
 
     // 清波回血：基础 6 + 纳米修复加成
@@ -2168,7 +2154,7 @@ export class Game {
   }
 
   _showReward() {
-    const allowArmory = this.wave % this.mods.armoryEvery === 0 && this.unlocked.length < Object.keys(WEAPONS).length;
+    const allowArmory = this.wave % 3 === 0 && this.unlocked.length < Object.keys(WEAPONS).length;
     this.choices = rollChoices(this.upgradeCounts, 3, {
       weaponId: this.stats.weaponId,
       allowArmory,
@@ -2895,7 +2881,6 @@ export class Game {
     this.hud.closeLobby();
     this.hud.hideRoomChip?.();
     this.hud.hideBossBar?.();
-    this.hud.setModifier(null);
     // 组队也可能停在暂停面板里（暂离状态直接退出），面板和按钮都要收干净
     this.hud.hidePause();
     this.hud.setPausable(false);
@@ -2942,7 +2927,6 @@ export class Game {
     this.hud.hidePause();
     this.hud.setPausable(false);
     this.hud.hideBossBar?.();
-    this.hud.setModifier(null);
 
     const row = (msg.results || []).find((r) => r.id === myId) || { kills: 0, score: 0 };
     const teamSize = (this.net.players || []).length || 1;
