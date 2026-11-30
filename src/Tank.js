@@ -349,7 +349,8 @@ function wheelMats() {
     const cc = S / 2;
     // 十字辐条轮毂：4 根宽亮辐条，90° 对称，转一眼就能读出
     // （比 6 颗螺栓的大辐条特征粗得多，远距离/小屏幕下依然可辨）。
-    // r67b：去掉中心毂盖和黄色定位销，只留纯十字（用户定稿）。
+    // r67c：辐条用圆头粗线直通轮辋环外缘（圆帽无直角，端头没进环里
+    //       视觉上与环融为一体），去掉暗色描边（用户定稿）。
     c.fillStyle = '#14181d';
     c.fillRect(0, 0, S, S);
     // 轮辋环（亮）勾勒外缘
@@ -361,16 +362,19 @@ function wheelMats() {
     c.arc(cc, cc, S * 0.33, 0, Math.PI * 2);
     c.fillStyle = '#20262d';
     c.fill();
-    // 十字辐条：两根矩形交叉，覆盖到轮辋内缘
-    const spokeW = S * 0.16, spokeR = S * 0.335;
-    c.fillStyle = '#8a97a3';
-    c.fillRect(cc - spokeW / 2, cc - spokeR, spokeW, spokeR * 2);
-    c.fillRect(cc - spokeR, cc - spokeW / 2, spokeR * 2, spokeW);
-    // 辐条边缘暗线，增强立体感
-    c.strokeStyle = '#171c21';
-    c.lineWidth = S * 0.02;
-    c.strokeRect(cc - spokeW / 2, cc - spokeR, spokeW, spokeR * 2);
-    c.strokeRect(cc - spokeR, cc - spokeW / 2, spokeR * 2, spokeW);
+    // 十字辐条：圆头粗线，端点半径 = 0.28 + 线宽一半(0.08) = 0.36，
+    // 圆帽恰好收在轮辋环外缘上，与环无缝衔接
+    const spokeW = S * 0.16, spokeEnd = S * 0.28;
+    c.strokeStyle = '#8a97a3';
+    c.lineWidth = spokeW;
+    c.lineCap = 'round';
+    c.beginPath();
+    c.moveTo(cc, cc - spokeEnd);
+    c.lineTo(cc, cc + spokeEnd);
+    c.moveTo(cc - spokeEnd, cc);
+    c.lineTo(cc + spokeEnd, cc);
+    c.stroke();
+    c.lineCap = 'butt';
     const tex = new THREE.CanvasTexture(cv);
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.anisotropy = 8;

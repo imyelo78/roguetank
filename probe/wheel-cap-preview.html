@@ -6,13 +6,12 @@ function draw(cv, mode){
   c.beginPath(); c.arc(cc,cc,S*0.36,0,Math.PI*2); c.fillStyle='#4d5863'; c.fill();
   c.beginPath(); c.arc(cc,cc,S*0.33,0,Math.PI*2); c.fillStyle= mode==='new'?'#20262d':'#2a3138'; c.fill();
   if(mode==='new'){
-    const spokeW=S*0.16, spokeR=S*0.335;
-    c.fillStyle='#8a97a3';
-    c.fillRect(cc-spokeW/2,cc-spokeR,spokeW,spokeR*2);
-    c.fillRect(cc-spokeR,cc-spokeW/2,spokeR*2,spokeW);
-    c.strokeStyle='#171c21'; c.lineWidth=S*0.02;
-    c.strokeRect(cc-spokeW/2,cc-spokeR,spokeW,spokeR*2);
-    c.strokeRect(cc-spokeR,cc-spokeW/2,spokeR*2,spokeW);
+    const spokeW=S*0.16, spokeEnd=S*0.28;
+    c.strokeStyle='#8a97a3'; c.lineWidth=spokeW; c.lineCap='round';
+    c.beginPath();
+    c.moveTo(cc,cc-spokeEnd); c.lineTo(cc,cc+spokeEnd);
+    c.moveTo(cc-spokeEnd,cc); c.lineTo(cc+spokeEnd,cc);
+    c.stroke(); c.lineCap='butt';
   } else {
     for(let i=0;i<6;i++){const a=(i/6)*Math.PI*2;c.beginPath();c.arc(cc+Math.cos(a)*S*0.24,cc+Math.sin(a)*S*0.24,S*0.055,0,Math.PI*2);c.fillStyle='#8a97a3';c.fill();}
   }
