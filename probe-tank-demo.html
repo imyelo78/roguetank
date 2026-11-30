@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<!-- ======================================================================
+ 坦克渲染示范对比页（不上生产，部署后访问 /probe-tank-demo.html）
+ ----------------------------------------------------------------------
+ 左：r63 现状（纯几何拼装，无贴图）
+ 右：示范改造（程序装甲贴图 + 静态部件合并 + UV 履带）
+ 实时统计 draw call / 三角形 / Mesh 数 —— 按钮切"只看左/只看右"取各自真实开销。
+ 两个 Tank 都从 src/Tank.js 现场实例化：左边不传 fancy，右边 fancy:true。
+ ====================================================================== -->
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>坦克渲染示范：现状 vs 改造</title>
+<style>
+  body { margin: 0; background: #14181d; color: #d8dce2; font: 13px/1.5 system-ui, sans-serif; overflow: hidden; }
+  canvas { display: block; }
+  #panel { position: fixed; top: 14px; left: 14px; background: rgba(10,13,17,.82); border: 1px solid #2c333b;
+           border-radius: 10px; padding: 12px 14px; min-width: 240px; user-select: none; }
+  #panel h1 { font-size: 14px; margin: 0 0 8px; font-weight: 600; }
+  #panel table { border-collapse: collapse; width: 100%; }
+  #panel td { padding: 2px 0; }
+  #panel td:last-child { text-align: right; font-variant-numeric: tabular-nums; }
+  #panel .hi { color: #7fd4a8; }
+  #panel button { background: #1c2229; color: #d8dce2; border: 1px solid #2c333b; border-radius: 6px;
+                  padding: 4px 10px; margin: 6px 6px 0 0; cursor: pointer; font: inherit; }
+  #panel button.sel { background: #274a36; border-color: #3d6d50; }
+  #tip { position: fixed; bottom: 12px; left: 50%; transform: translateX(-50%);
+         background: rgba(10,13,17,.82); border: 1px solid #2c333b; border-radius: 8px; padding: 6px 14px; }
+  .tag { position: fixed; top: 50%; background: rgba(10,13,17,.85); border: 1px solid #2c333b;
+         border-radius: 6px; padding: 3px 10px; pointer-events: none; }
+</style>
+</head>
+<body>
+<div id="panel">
+  <h1>渲染统计（当前画面）</h1>
+  <table>
+    <tr><td>Draw calls</td><td id="s-calls">–</td></tr>
+    <tr><td>三角形</td><td id="s-tris">–</td></tr>
+    <tr><td>Mesh 数</td><td id="s-mesh">–</td></tr>
+    <tr><td>FPS（1s 平均）</td><td id="s-fps">–</td></tr>
+    <tr><td>现状车 mesh/可见/位置</td><td id="s-old" style="font-size:11px">–</td></tr>
+    <tr><td>示范车 mesh/可见/位置</td><td id="s-new" style="font-size:11px">–</td></tr>
+  </table>
+  <div>
+    <button id="b-both" class="sel">并排对比</button>
+    <button id="b-old">只看现状</button>
+    <button id="b-new">只看示范版</button>
+  </div>
+</div>
+<div id="tip">车上标签标明身份 —— 车辆原地行驶（履带滚动 / 车轮转动），炮塔周期性扫射 + 开炮后座</div>
+<div id="err" style="position:fixed;top:0;left:0;right:0;background:#5a1d1d;color:#ffd9d9;padding:4px 12px;display:none;font:12px monospace"></div>
+<script>
+  window.onerror = (m, s, l, c) => {
+    const e = document.getElementById('err');
+    e.style.display = 'block';
+    e.textContent = `JS错误: ${m} @${(s||'').split('/').pop()}:${l}:${c}`;
+  };
+</script>
+<div class="tag" id="tagL" style="left: 8%">现状</div>
+<div class="tag" id="tagR" style="right: 8%">示范版</div>
+
+<script type="module">
+import * as THREE from './vendor/three.module.js';
+import { Tank } from './src/Tank.js';
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+renderer.setSize(innerWidth, innerHeight);
+renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 1.75));
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x1a2027);
+scene.fog = new THREE.Fog(0x1a2027, 30, 90);
+
+scene.add(new THREE.HemisphereLight(0xbdd3e8, 0x39412e, 0.9));
+const sun = new THREE.DirectionalLight(0xfff2dc, 1.6);
+sun.position.set(-18, 26, 14);
+scene.add(sun);
+
+// 地面 + 网格参考
+const ground = new THREE.Mesh(
+  new THREE.PlaneGeometry(120, 120),
+  new THREE.MeshStandardMaterial({ color: 0x4a5a3a, roughness: 1 })
+);
+ground.rotation.x = -Math.PI / 2;
+ground.position.y = -0.02;
+scene.add(ground);
+const grid = new THREE.GridHelper(60, 60, 0x2c333b, 0x232a31);
+grid.position.y = 0.01;
+scene.add(grid);
+
+// 两辆车：同队同配色，只差 fancy
+const common = { team: 'player', chassis: 'panther', detail: 'high', hp: 100, idLamp: true };
+const legacy = new Tank(scene, { ...common, x: -3.6, z: 0, rotY: 0.5, fancy: false });
+const fancy  = new Tank(scene, { ...common, x:  3.6, z: 0, rotY: 0.5, fancy: true });
+
+// 相机环绕
+const orbit = { a: 0.6, r: 9.5, h: 3.2 };
+
+// 状态与统计
+const vis = { both: true };
+const $ = (id) => document.getElementById(id);
+function applyVis() {
+  legacy.group.visible = vis.old || vis.both;
+  fancy.group.visible = vis.new || vis.both;
+  $('b-both').classList.toggle('sel', vis.both);
+  $('b-old').classList.toggle('sel', vis.old && !vis.both);
+  $('b-new').classList.toggle('sel', vis.new && !vis.both);
+  $('tagL').style.display = vis.both || vis.old ? '' : 'none';
+  $('tagR').style.display = vis.both || vis.new ? '' : 'none';
+}
+function setMode(m) { vis.both = m === 'both'; vis.old = m === 'old'; vis.new = m === 'new'; applyVis(); }
+$('b-both').onclick = () => setMode('both');
+$('b-old').onclick = () => setMode('old');
+$('b-new').onclick = () => setMode('new');
+// URL 锚点预设：#old / #new / #both（无头截图用）
+setMode((location.hash.match(/old|new|both/) || ['both'])[0]);
+
+let fpsN = 0, fpsT = 0, fps = 0, last = performance.now(), t = 0;
+function loop(now) {
+  const dt = Math.min(0.05, (now - last) / 1000);
+  last = now; t += dt;
+  fpsN++; fpsT += dt;
+  if (fpsT >= 1) { fps = Math.round(fpsN / fpsT); fpsN = 0; fpsT = 0; }
+
+  // 行驶感：里程推进（左车轮转、右履带滚），偶尔开炮后座。
+  // 位置不动——示范页要的是两辆车始终并排在画面里。
+  legacy.odometer += 3.2 * dt;
+  fancy.odometer += 3.2 * dt;
+  legacy.update(dt);
+  fancy.update(dt);
+  if (Math.floor(t * 0.8) !== Math.floor((t - dt) * 0.8)) { legacy.recoil(); fancy.recoil(); }
+  legacy.aimTowards(Math.sin(t * 0.6) * 1.1, dt, 1.6);
+  fancy.aimTowards(Math.sin(t * 0.6) * 1.1, dt, 1.6);
+
+  orbit.a += dt * 0.22;
+  const cx = Math.sin(orbit.a) * orbit.r, cz = Math.cos(orbit.a) * orbit.r;
+  camera.position.set(cx, orbit.h, cz);
+  camera.lookAt(0, 0.9, 0);
+
+  renderer.render(scene, camera);
+  const info = renderer.info.render;
+  $('s-calls').textContent = info.calls;
+  $('s-tris').textContent = info.triangles.toLocaleString();
+  let meshes = 0;
+  scene.traverse((o) => {
+    if (!o.isMesh) return;
+    for (let a = o; a; a = a.parent) if (!a.visible) return;   // 祖先不可见 = 整车不画
+    meshes++;
+  });
+  $('s-mesh').textContent = meshes;
+  $('s-fps').textContent = fps;
+  const diag = (tank) => {
+    let n = 0;
+    tank.group.traverse((o) => { if (o.isMesh) n++; });
+    p.setFromMatrixPosition(tank.group.matrixWorld);
+    const q = p.clone().project(camera);
+    return `${n}/${tank.group.visible}/${p.x.toFixed(1)},${p.z.toFixed(1)}→屏${(q.x).toFixed(2)},${(q.y).toFixed(2)}`;
+  };
+  $('s-old').textContent = diag(legacy);
+  $('s-new').textContent = diag(fancy);
+
+  // 标签跟随车辆
+  const put = (el, tank) => {
+    v.setFromMatrixPosition(tank.group.matrixWorld); v.y = 2.2;
+    v.project(camera);
+    el.style.right = 'auto';
+    el.style.left = `calc(${(v.x * 0.5 + 0.5) * 100}% - 24px)`;
+    el.style.top = `${(1 - (v.y * 0.5 + 0.5)) * 100 + 2}%`;
+  };
+  put($('tagL'), legacy);
+  put($('tagR'), fancy);
+
+  requestAnimationFrame(loop);
+}
+
+const camera = new THREE.PerspectiveCamera(46, innerWidth / innerHeight, 0.1, 200);
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+requestAnimationFrame(loop);
+
+// 截图辅助：把关键统计打到 title，供无头模式断言
+setInterval(() => {
+  document.title = `calls=${$('s-calls').textContent} tris=${$('s-tris').textContent}`;
+}, 500);
+const v = new THREE.Vector3();
+const p = new THREE.Vector3();
+</script>
+</body>
+</html>

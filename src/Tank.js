@@ -75,6 +75,197 @@ function add(parent, geometry, material, x, y, z, rx = 0, ry = 0, rz = 0, shadow
 }
 
 // ======================================================================
+// 示范改造（r64 demo）：好看不贵的三条路
+// ----------------------------------------------------------------------
+// 1. 程序装甲贴图 —— 焊缝/铆钉/划痕/泥污/车号全画进一张 canvas，贴到车体上。
+//    细节感来自"表面"而不是"几何"，不增加任何 draw call。
+// 2. 静态部件合并 —— 同材质的装饰件（侧裙/挡泥板/格栅/负重轮）焊成一个
+//    BufferGeometry，一辆车十几个部件压到几次提交。
+// 3. UV 履带 —— 履带滚动改为贴图 offset 滚动，16 个负重轮不用逐个转。
+//
+// 开关：opts.fancy（默认 false，游戏现状不变；示范页显式打开）。
+// Node 侧（test/tankbatch.test.mjs 在无 document 环境跑）自动回退旧路径。
+// ======================================================================
+
+const texCache = new Map();
+
+/** 十六进制颜色转 css，顺便算一个变暗版本（焊缝/格栅线用） */
+function shade(hex, mul) {
+  const r = Math.round(((hex >> 16) & 255) * mul);
+  const g = Math.round(((hex >> 8) & 255) * mul);
+  const b = Math.round((hex & 255) * mul);
+  return `rgb(${r},${g},${b})`;
+}
+
+/** 稳定伪随机：同一辆车每次生成的污渍布局一致 */
+function mulberry32(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a |= 0; a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/**
+ * 装甲板贴图：底盘色 + 边框装甲缝 + 铆钉 + 划痕 + 泥污 + 车号。
+ * @param {number} hex 车体色
+ * @param {{number?: string, plate?: string}} o number=车号，plate=缓存键区分车体/炮塔
+ */
+function plateTexture(hex, o = {}) {
+  if (typeof document === 'undefined') return null;
+  const key = `plate:${hex}:${o.plate || ''}:${o.number || ''}`;
+  if (texCache.has(key)) return texCache.get(key);
+
+  const S = 512;
+  const cv = document.createElement('canvas');
+  cv.width = cv.height = S;
+  const c = cv.getContext('2d');
+  const R = mulberry32(0x0721);
+
+  c.fillStyle = shade(hex, 1);
+  c.fillRect(0, 0, S, S);
+
+  // 泥污：底边和角落堆一层半透明深色斑
+  for (let i = 0; i < 90; i++) {
+    const nearEdge = R() < 0.7;
+    const x = nearEdge ? R() * S : S * 0.2 + R() * S * 0.6;
+    const y = nearEdge ? (R() < 0.5 ? S - R() * 120 : R() * 80) : R() * S;
+    c.fillStyle = `rgba(30,26,20,${0.05 + R() * 0.09})`;
+    c.beginPath();
+    c.ellipse(x, y, 14 + R() * 44, 8 + R() * 26, R() * Math.PI, 0, Math.PI * 2);
+    c.fill();
+  }
+  // 油渍垂痕：从上边缘往下淌的几道
+  for (let i = 0; i < 7; i++) {
+    const x = R() * S;
+    const len = 60 + R() * 180;
+    const grd = c.createLinearGradient(0, 0, 0, len);
+    grd.addColorStop(0, 'rgba(20,18,14,0.35)');
+    grd.addColorStop(1, 'rgba(20,18,14,0)');
+    c.fillStyle = grd;
+    c.fillRect(x, 0, 3 + R() * 6, len);
+  }
+  // 划痕：细亮线（装甲磨出来的高光）
+  c.lineCap = 'round';
+  for (let i = 0; i < 26; i++) {
+    const x0 = R() * S, y0 = R() * S, a = R() * Math.PI, l = 12 + R() * 70;
+    c.strokeStyle = `rgba(255,244,220,${0.06 + R() * 0.12})`;
+    c.lineWidth = 1 + R() * 1.6;
+    c.beginPath();
+    c.moveTo(x0, y0);
+    c.lineTo(x0 + Math.cos(a) * l, y0 + Math.sin(a) * l);
+    c.stroke();
+  }
+  // 焊缝：横向两条 + 纵向一条，把板面分成几块装甲区
+  c.strokeStyle = 'rgba(0,0,0,0.28)';
+  c.lineWidth = 4;
+  for (const y of [S * 0.36, S * 0.68]) {
+    c.beginPath(); c.moveTo(8, y); c.lineTo(S - 8, y); c.stroke();
+  }
+  c.beginPath(); c.moveTo(S * 0.62, 8); c.lineTo(S * 0.62, S - 8); c.stroke();
+  // 焊缝的高光边（凸起感）
+  c.strokeStyle = 'rgba(255,255,255,0.09)';
+  c.lineWidth = 1.5;
+  for (const y of [S * 0.36 - 3, S * 0.68 - 3]) {
+    c.beginPath(); c.moveTo(8, y); c.lineTo(S - 8, y); c.stroke();
+  }
+  // 边框装甲缝 + 铆钉
+  c.strokeStyle = 'rgba(0,0,0,0.4)';
+  c.lineWidth = 7;
+  c.strokeRect(10, 10, S - 20, S - 20);
+  for (let i = 14; i < S - 12; i += 40) {
+    for (const [x, y] of [[i, 20], [i, S - 20], [20, i], [S - 20, i]]) {
+      c.fillStyle = 'rgba(0,0,0,0.4)';
+      c.beginPath(); c.arc(x, y, 4.2, 0, Math.PI * 2); c.fill();
+      c.fillStyle = 'rgba(255,255,255,0.16)';
+      c.beginPath(); c.arc(x - 1.2, y - 1.4, 1.8, 0, Math.PI * 2); c.fill();
+    }
+  }
+  // 车号：右下角白色喷字（带掉漆缺口感）
+  if (o.number) {
+    c.save();
+    c.fillStyle = 'rgba(232,226,208,0.82)';
+    c.font = 'bold 64px "Courier New", monospace';
+    c.textBaseline = 'alphabetic';
+    c.fillText(o.number, S - 190, S - 44);
+    c.restore();
+  }
+
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  texCache.set(key, tex);
+  return tex;
+}
+
+/** 履带链节贴图：暗底 + 横肋，RepeatWrapping 沿 U 滚动 */
+function trackTexture() {
+  if (typeof document === 'undefined') return null;
+  const key = 'track';
+  if (texCache.has(key)) return texCache.get(key);
+  const S = 64;
+  const cv = document.createElement('canvas');
+  cv.width = S; cv.height = S;
+  const c = cv.getContext('2d');
+  c.fillStyle = '#14181d';
+  c.fillRect(0, 0, S, S);
+  // 一节链板：亮肋 + 深槽
+  for (let x = 0; x < S; x += 16) {
+    c.fillStyle = '#2b323a';
+    c.fillRect(x, 0, 10, S);
+    c.fillStyle = '#3a424c';
+    c.fillRect(x, 0, 10, 6);
+    c.fillStyle = 'rgba(0,0,0,0.55)';
+    c.fillRect(x + 10, 0, 6, S);
+  }
+  // 泥点
+  const R = mulberry32(0x99);
+  for (let i = 0; i < 20; i++) {
+    c.fillStyle = `rgba(52,44,30,${0.15 + R() * 0.2})`;
+    c.fillRect(R() * S, R() * S, 2 + R() * 5, 2 + R() * 5);
+  }
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = 4;
+  texCache.set(key, tex);
+  return tex;
+}
+
+/** 把若干同材质的静态部件焊成一个几何体（每个条目 = 几何 + 本地变换） */
+function mergeParts(entries) {
+  const pos = [], nor = [], uv = [];
+  const m = new THREE.Matrix4();
+  const q = new THREE.Quaternion();
+  const eu = new THREE.Euler();
+  const one = new THREE.Vector3(1, 1, 1);
+  const p0 = new THREE.Vector3();
+  for (const it of entries) {
+    const g = it.g.toNonIndexed();
+    eu.set(it.rx || 0, it.ry || 0, it.rz || 0);
+    q.setFromEuler(eu);
+    m.compose(p0.set(it.x || 0, it.y || 0, it.z || 0), q, one);
+    g.applyMatrix4(m);
+    const p = g.getAttribute('position');
+    const n = g.getAttribute('normal');
+    const u = g.getAttribute('uv');
+    for (let i = 0; i < p.count; i++) {
+      pos.push(p.getX(i), p.getY(i), p.getZ(i));
+      nor.push(n.getX(i), n.getY(i), n.getZ(i));
+      uv.push(u.getX(i), u.getY(i));
+    }
+  }
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  out.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  out.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  return out;
+}
+
+// ======================================================================
 // 车体尺寸表
 // ======================================================================
 // 车体尺寸。现在只有一款「豹式」，沿用原均衡型的比例。
@@ -134,30 +325,86 @@ function addRunningGear(group, s, mats, hi, wheels) {
 
 // ======================================================================
 // 车体：均衡型 —— 标准主战坦克（侧裙 + 尾部格栅）
+// fancy=true 走示范路径（贴图 + 合并 + UV 履带），false 走 r63 原样。
 // ======================================================================
-function buildBalanced(group, s, mats, hi) {
+function buildBalanced(group, s, mats, hi, fancy) {
   const wheels = [];
-  addRunningGear(group, s, mats, hi, wheels);
+  let tracks = null;
 
-  // r50：斜首上装甲整块删除。
-  // 那块 4.36×0.46×1.05 的倾斜板后端翘到 y≈1.42，比车顶（1.31）高出一截，
-  // 从侧前方看就是个尖角朝前的三角形——玩家反复问"这是什么、护盾吗"。
-  // 亮色（accent）时像发光板，换深色又像车头黑了一块；干脆去掉，
-  // 车体就是一只干净的方箱，车头只剩下面那条首下挡泥板。
-  add(group, BOX(s.hw, s.hh, s.hl), mats.body, 0, s.hy, 0, 0, 0, 0, true);
-  // 首下挡泥板
-  add(group, BOX(s.hw + 0.06, 0.14, 0.46), mats.metal, 0, s.hy - 0.18, s.hl * 0.5 - 0.12);
-  // 侧裙
-  if (hi) {
+  if (fancy) {
+    // ---- 履带：贴图链节，滚动用 UV offset（代替 16 个轮子逐个转）----
+    const texL = trackTexture();
+    const texR = texL.clone();
+    texR.needsUpdate = true;
+    const ribs = 8;                                  // 沿履带长度的链节重复数
+    const perMeter = ribs / s.tl;                    // 每米滚过的链节数
+    texL.repeat.set(ribs, 1);
+    texR.repeat.set(ribs, 1);
     for (const sd of [-1, 1]) {
-      add(group, BOX(0.06, 0.4, s.hl * 0.86), mats.accent, sd * (s.hw * 0.5 + 0.22), 0.72, 0);
+      const t = sd < 0 ? texL : texR;                // 两个侧面的 UV 走向相反，反向滚
+      const m = new THREE.MeshStandardMaterial({ map: t, roughness: 0.92, metalness: 0.22 });
+      add(group, BOX(s.tw, s.th, s.tl), m, sd * s.tx, s.th * 0.5 + 0.07, 0, 0, 0, 0, true);
     }
+    tracks = { L: texL, R: texR, perMeter };
+
+    // ---- 负重轮：每侧 8 个焊成一个几何体（不转，滚动感由履带贴图负责）----
+    for (const sd of [-1, 1]) {
+      const wx = sd * (s.tx + s.tw * 0.5 - 0.035);
+      const wy = s.wr + 0.12;
+      const z0 = -s.tl * 0.5 + 0.44;
+      const z1 = s.tl * 0.5 - 0.44;
+      const parts = [];
+      for (let i = 0; i < s.n; i++) {
+        const zz = z0 + ((z1 - z0) * i) / (s.n - 1);
+        parts.push({ g: CYLX(s.wr, s.wr, s.tw * 0.42, 12), x: wx, y: wy, z: zz });
+      }
+      parts.push({ g: CYLX(s.wr * 1.22, s.wr * 1.22, s.tw * 0.42, 12), x: wx, y: wy, z: z1 + 0.06 });
+      parts.push({ g: CYLX(s.wr * 1.22, s.wr * 1.22, s.tw * 0.42, 12), x: wx, y: wy, z: z0 - 0.06 });
+      add(group, mergeParts(parts), mats.wheel, 0, 0, 0);
+    }
+  } else {
+    addRunningGear(group, s, mats, hi, wheels);
   }
-  // 尾部发动机格栅
-  add(group, BOX(s.hw - 0.3, 0.06, 0.5), mats.dark, 0, s.hy + s.hh * 0.5 + 0.02, -s.hl * 0.34);
-  if (hi) {
+
+  // r50：斜首上装甲整块删除（原因见下面旧路径的注释）。
+  if (fancy) {
+    // 车体：装甲板贴图（焊缝/铆钉/泥污/车号），几何还是一只干净的方箱
+    const hullTex = plateTexture(mats.body.color.getHex(), { number: '07' });
+    const hullMat = hullTex
+      ? new THREE.MeshStandardMaterial({ map: hullTex, roughness: 0.78, metalness: 0.18 })
+      : mats.body;
+    add(group, BOX(s.hw, s.hh, s.hl), hullMat, 0, s.hy, 0, 0, 0, 0, true);
+    // 侧裙（accent 两块 → 合并 1 次）
+    const skirts = [];
+    for (const sd of [-1, 1]) {
+      skirts.push({ g: BOX(0.06, 0.4, s.hl * 0.86), x: sd * (s.hw * 0.5 + 0.22), y: 0.72, z: 0 });
+    }
+    add(group, mergeParts(skirts), mats.accent, 0, 0, 0, 0, 0, 0, true);
+    // 尾部格栅 + 肋条（dark 底板 + metal 肋条 → 各 1 次）
+    add(group, BOX(s.hw - 0.3, 0.06, 0.5), mats.dark, 0, s.hy + s.hh * 0.5 + 0.02, -s.hl * 0.34);
+    const slats = [];
     for (let i = -1; i <= 1; i++) {
-      add(group, BOX(s.hw - 0.36, 0.04, 0.05), mats.metal, 0, s.hy + s.hh * 0.5 + 0.06, -s.hl * 0.34 + i * 0.14);
+      slats.push({ g: BOX(s.hw - 0.36, 0.04, 0.05), x: 0, y: s.hy + s.hh * 0.5 + 0.06, z: -s.hl * 0.34 + i * 0.14 });
+    }
+    add(group, mergeParts(slats), mats.metal, 0, 0, 0);
+    // 首下挡泥板（metal，与肋条材质相同但位置语义不同，保持独立便于日后单独动）
+    add(group, BOX(s.hw + 0.06, 0.14, 0.46), mats.metal, 0, s.hy - 0.18, s.hl * 0.5 - 0.12);
+  } else {
+    add(group, BOX(s.hw, s.hh, s.hl), mats.body, 0, s.hy, 0, 0, 0, 0, true);
+    // 首下挡泥板
+    add(group, BOX(s.hw + 0.06, 0.14, 0.46), mats.metal, 0, s.hy - 0.18, s.hl * 0.5 - 0.12);
+    // 侧裙
+    if (hi) {
+      for (const sd of [-1, 1]) {
+        add(group, BOX(0.06, 0.4, s.hl * 0.86), mats.accent, sd * (s.hw * 0.5 + 0.22), 0.72, 0);
+      }
+    }
+    // 尾部发动机格栅
+    add(group, BOX(s.hw - 0.3, 0.06, 0.5), mats.dark, 0, s.hy + s.hh * 0.5 + 0.02, -s.hl * 0.34);
+    if (hi) {
+      for (let i = -1; i <= 1; i++) {
+        add(group, BOX(s.hw - 0.36, 0.04, 0.05), mats.metal, 0, s.hy + s.hh * 0.5 + 0.06, -s.hl * 0.34 + i * 0.14);
+      }
     }
   }
 
@@ -166,7 +413,15 @@ function buildBalanced(group, s, mats, hi) {
   turret.position.y = s.hy + s.hh * 0.5 + 0.3;
   group.add(turret);
 
-  add(turret, CYLY(0.62, 0.86, 0.62, 8, Math.PI / 8), mats.body, 0, 0.06, 0, 0, 0, 0, true);
+  // 炮塔基座：fancy 时贴风化板贴图（不带车号），表面立刻有"旧"的感觉
+  let turretMat = mats.body;
+  if (fancy) {
+    const tTex = plateTexture(mats.body.color.getHex(), { plate: 'turret' });
+    turretMat = tTex
+      ? new THREE.MeshStandardMaterial({ map: tTex, roughness: 0.78, metalness: 0.18 })
+      : mats.body;
+  }
+  add(turret, CYLY(0.62, 0.86, 0.62, 8, Math.PI / 8), turretMat, 0, 0.06, 0, 0, 0, 0, true);
   add(turret, CYLY(0.58, 0.64, 0.12, 8, Math.PI / 8), mats.accent, 0, 0.42, 0);
   // 炮盾：覆盖炮塔正面的装甲板（r50 按需求加回）。
   // r53：材质从 dark 改成 accent，与炮塔顶盖同色——需求要的就是"和顶盖一样的一块"。
@@ -200,7 +455,7 @@ function buildBalanced(group, s, mats, hi) {
   // 被放到 0.52，而它的塔顶在 0.6，整块埋进塔体里，灯直接消失。
   // 塔中心 (-0.3, 0.5, -0.16)、高 0.2 → 顶面 0.6；舱盖中心 0.63、厚 0.07，
   // 底面 0.595 与顶面重叠 0.005，任何角度都没缝。
-  return { turret, muzzle, wheels, wheelRadius: s.wr, lampSeat: { x: -0.3, y: 0.63, z: -0.16 } };
+  return { turret, muzzle, wheels, wheelRadius: s.wr, lampSeat: { x: -0.3, y: 0.63, z: -0.16 }, tracks };
 }
 
 // ======================================================================
@@ -340,16 +595,20 @@ export class Tank {
 
     // 细节档位：玩家 high（负重轮、机枪、天线、烟幕弹等），敌人 low
     const hi = opts.detail !== 'low';
+    // 示范改造开关（贴图/合并/UV 履带）：显式传参优先；默认关——游戏现状不变，
+    // 示范页显式打开。Node 侧（无 document，贴图造不出来）自动回退旧路径。
+    const fancy = hi && !!opts.fancy && typeof document !== 'undefined';
     // 敌人（chassisId === 'standard'）走低模；其余一律豹式。
     // 注意兜底是 buildBalanced 而不是 buildStandard：宁可多画几个零件，
     // 也不能让玩家的车悄悄变成一个"不是设计稿里那辆"的简模。
     const builder = chassisId === 'standard' ? buildStandard : (BUILDERS[chassisId] || BUILDERS.panther);
-    const parts = builder(this.group, s, mats, hi);
+    const parts = builder(this.group, s, mats, hi, fancy);
 
     this.turret = parts.turret;
     this.muzzle = parts.muzzle;
     this.wheels = parts.wheels;
     this.wheelRadius = parts.wheelRadius || 0.26;
+    this._tracks = parts.tracks || null;
     // 炮塔静止位置（后座动画以此为基准；猎手型战斗室本身有 z 偏移）
     this.turretBaseZ = this.turret.position.z;
 
@@ -486,12 +745,19 @@ export class Tank {
     }
     this.turret.position.z = this.turretBaseZ - (this.recoilT / 0.12) * 0.32;
 
-    // 负重轮随行驶里程滚动
-    if (this.wheels.length && this.odometer !== this._lastOdo) {
-      const d = this.odometer - this._lastOdo;
+    // 负重轮随行驶里程滚动；fancy 车没有轮子动画，改滚履带贴图
+    const dOdo = this.odometer - this._lastOdo;
+    if (dOdo !== 0) {
       this._lastOdo = this.odometer;
-      this.wheelSpin += d / this.wheelRadius;
-      for (let i = 0; i < this.wheels.length; i++) this.wheels[i].rotation.x = this.wheelSpin;
+      if (this.wheels.length) {
+        this.wheelSpin += dOdo / this.wheelRadius;
+        for (let i = 0; i < this.wheels.length; i++) this.wheels[i].rotation.x = this.wheelSpin;
+      }
+      if (this._tracks) {
+        const p = (this.odometer * this._tracks.perMeter) % 1;
+        this._tracks.L.offset.x = p;
+        this._tracks.R.offset.x = -p;
+      }
     }
   }
 

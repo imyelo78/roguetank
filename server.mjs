@@ -94,6 +94,8 @@ const PUBLIC_FILES = new Set([
   // 排查样式时把 href 换回来就能直接用，不用再改服务器。
   '/index.html', '/styles.css', '/styles.min.css', '/preview.jpg',
   '/favicon.ico', '/robots.txt', '/site.webmanifest',
+  // 诊断/示范页（r64）：触控探针 + 坦克渲染对比，均为静态自包含页
+  '/probe-touch.html', '/probe-tank-demo.html',
 ]);
 const PUBLIC_DIRS = ['/src/', '/vendor/', '/assets/'];
 
