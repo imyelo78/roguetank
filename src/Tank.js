@@ -329,7 +329,7 @@ function makeMats({ body, accent, metal }) {
 /**
  * 负重轮专用材质对（模块级单例，轮色与阵营无关）：
  * 均匀深色圆柱绕自身轴转，剪影完全不变——这是手机上"看不到轮子转"的根因。
- *   端面 → 螺栓轮毂贴图（放射状标记，转动时肉眼可见）
+ *   端面 → 十字辐条轮毂贴图（宽亮辐条 + 黄色定位销，转动时一眼可辨）
  *   侧面 → flatShading：12 边形棱面随转动受光变化
  * CylinderGeometry 分组 = [侧面, 端面A, 端面B]，传材质数组即可各用各的
  * （实例批随之变 2 次 draw call，总预算仍远低于旧版逐 Mesh 路径）。
@@ -347,27 +347,43 @@ function wheelMats() {
     cv.width = S; cv.height = S;
     const c = cv.getContext('2d');
     const cc = S / 2;
-    // 胎面外环（暗）→ 轮辋环（亮）→ 6 颗螺栓 → 中心毂盖
+    // 十字辐条轮毂：4 根宽亮辐条 + 中心毂盖，90° 对称，转一眼就能读出
+    // （比 6 颗螺栓的大辐条特征粗得多，远距离/小屏幕下依然可辨）。
+    // 再加一颗非对称的黄色定位销钉打破对称，方向感也不会丢。
     c.fillStyle = '#14181d';
     c.fillRect(0, 0, S, S);
+    // 轮辋环（亮）勾勒外缘
     c.beginPath();
     c.arc(cc, cc, S * 0.36, 0, Math.PI * 2);
     c.fillStyle = '#4d5863';
     c.fill();
     c.beginPath();
     c.arc(cc, cc, S * 0.33, 0, Math.PI * 2);
-    c.fillStyle = '#2a3138';
+    c.fillStyle = '#20262d';
     c.fill();
-    for (let i = 0; i < 6; i++) {
-      const a = (i / 6) * Math.PI * 2;
-      c.beginPath();
-      c.arc(cc + Math.cos(a) * S * 0.24, cc + Math.sin(a) * S * 0.24, S * 0.055, 0, Math.PI * 2);
-      c.fillStyle = '#8a97a3';
-      c.fill();
-    }
+    // 十字辐条：两根矩形交叉，覆盖到轮辋内缘
+    const spokeW = S * 0.16, spokeR = S * 0.335;
+    c.fillStyle = '#8a97a3';
+    c.fillRect(cc - spokeW / 2, cc - spokeR, spokeW, spokeR * 2);
+    c.fillRect(cc - spokeR, cc - spokeW / 2, spokeR * 2, spokeW);
+    // 辐条边缘暗线，增强立体感
+    c.strokeStyle = '#171c21';
+    c.lineWidth = S * 0.02;
+    c.strokeRect(cc - spokeW / 2, cc - spokeR, spokeW, spokeR * 2);
+    c.strokeRect(cc - spokeR, cc - spokeW / 2, spokeR * 2, spokeW);
+    // 非对称黄色定位销（右上象限），打破 90° 对称 → 转向可读
+    c.beginPath();
+    c.arc(cc + S * 0.17, cc - S * 0.17, S * 0.045, 0, Math.PI * 2);
+    c.fillStyle = '#c9a13b';
+    c.fill();
+    // 中心毂盖
     c.beginPath();
     c.arc(cc, cc, S * 0.1, 0, Math.PI * 2);
     c.fillStyle = '#454f59';
+    c.fill();
+    c.beginPath();
+    c.arc(cc, cc, S * 0.045, 0, Math.PI * 2);
+    c.fillStyle = '#171c21';
     c.fill();
     const tex = new THREE.CanvasTexture(cv);
     tex.colorSpace = THREE.SRGBColorSpace;
@@ -880,9 +896,10 @@ export class Tank {
     //           之前用 += 轮子是倒转的；履带 UV 的方向推导过是对的（左右侧面
     //           均向后滚），保持不变。
     //   限幅 —— 物理转速在极速下 ≈58 rad/s（9 圈/秒），60fps 每帧 55°，正好
-    //           撞上"车轮效应"采样极限：6 颗螺栓间隔 60°，大脑把它收敛成
-    //           慢转甚至倒转（用户看到的方向反/不明显，一半是这个）。限到
-    //           12 rad/s（2 圈/秒，每帧 11.5°）保持高速感又不频闪。履带 UV
+    //           撞上"车轮效应"采样极限：密集放射标记（如 6 颗螺栓、十字细
+    //           辐条）在大角速度下会频闪，大脑把它收敛成慢转甚至倒转（用户
+    //           看到的方向反/不明显，一半是这个）。限到 12 rad/s（2 圈/秒，
+    //           每帧 11.5°）保持高速感又不频闪。履带 UV
     //           同理限 4 repeat/秒（极速下原本每帧滚近 1 个 repeat，纯噪声）。
     //           限幅只动视觉，里程/碰撞等物理量不受影响。
     const dOdo = this.odometer - this._lastOdo;
