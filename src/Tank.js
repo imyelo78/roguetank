@@ -436,6 +436,13 @@ function addRunningGear(group, s, mats, hi, wheels) {
     const wy = s.wr + 0.12;
     const z0 = -s.tl * 0.5 + 0.44;
     const z1 = s.tl * 0.5 - 0.44;
+    // 接地履带底面（r69）：轮子比履带盒凸出 ~0.1，侧后视角下轮子正下方
+    // 只剩一条缝露出地面，读起来像"骑在轮子上跑"。在轮下垫一条贴地段：
+    // 顶面与轮底齐平（y=0.12）、宽度盖住轮子接地面并略凸出外缘，
+    // 用履带链节贴图 → 轮子"压在履带上"的读感（静态贴图即可，这条
+    // 底面从 40° 主视角几乎看不到滚动，不值得为它多养一份滚动贴图）。
+    // trackGeo 让顶面 u 沿车长，链节方向与侧带一致。
+    add(group, trackGeo(s.tw * 0.5, 0.1, s.tl), trackMat(), wx, 0.07, 0, 0, 0, 0, true);
     for (let i = 0; i < s.n; i++) {
       const zz = s.n === 1 ? 0 : z0 + ((z1 - z0) * i) / (s.n - 1);
       wheels.push(add(group, CYLX(s.wr, s.wr, s.tw * 0.42, 12), mats.wheel, wx, wy, zz));

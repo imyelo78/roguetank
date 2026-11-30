@@ -115,8 +115,16 @@ function setMode(m) { vis.both = m === 'both'; vis.old = m === 'old'; vis.new = 
 $('b-both').onclick = () => setMode('both');
 $('b-old').onclick = () => setMode('old');
 $('b-new').onclick = () => setMode('new');
-// URL 锚点预设：#old / #new / #both（无头截图用）
+// URL 锚点预设：#old / #new / #both（无头截图用），可叠加 h=高度/a=方位角/r=距离 固定机位
 setMode((location.hash.match(/old|new|both/) || ['both'])[0]);
+{
+  const q = location.hash;
+  const num = (k, d) => { const m = q.match(new RegExp(k + '=(-?[\\d.]+)')); return m ? +m[1] : d; };
+  orbit.h = num('h', orbit.h);
+  orbit.a = num('a', orbit.a);
+  orbit.r = num('r', orbit.r);
+  window.__freezeCam = q.includes('freeze');
+}
 
 let fpsN = 0, fpsT = 0, fps = 0, last = performance.now(), t = 0;
 function loop(now) {
@@ -135,7 +143,7 @@ function loop(now) {
   legacy.aimTowards(Math.sin(t * 0.6) * 1.1, dt, 1.6);
   fancy.aimTowards(Math.sin(t * 0.6) * 1.1, dt, 1.6);
 
-  orbit.a += dt * 0.22;
+  if (!window.__freezeCam) orbit.a += dt * 0.22;
   const cx = Math.sin(orbit.a) * orbit.r, cz = Math.cos(orbit.a) * orbit.r;
   camera.position.set(cx, orbit.h, cz);
   camera.lookAt(0, 0.9, 0);
