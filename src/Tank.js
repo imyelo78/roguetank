@@ -204,6 +204,25 @@ function plateTexture(hex, o = {}) {
 }
 
 /**
+ * 履带盒：BoxGeometry 但顶/底面 UV 交换（py/ny 的 U 轴本来沿车宽，链节会
+ * 横着挤在 0.5 宽的顶面上、沿车长被拉直——40° 俯角的主视角看顶面纹丝不动）。
+ * 交换后链节沿车长走：顶面滚动 = 履带上环前移，底面 = 下环后移，与真实履带
+ * 循环一致；侧面（主贴图面）不动。仅影响 UV，几何不变。
+ */
+function trackGeo(w, h, d) {
+  return geo(`tb:${w}:${h}:${d}`, () => {
+    const g = new THREE.BoxGeometry(w, h, d);
+    const uv = g.attributes.uv;
+    // 24 顶点按面序 px,nx,py,ny,pz,nz 各 4 个：py(8-11) 与 ny(12-15) 交换 uv
+    for (let k = 8; k < 16; k++) {
+      const u = uv.getX(k), v = uv.getY(k);
+      uv.setXY(k, v, u);
+    }
+    return g;
+  });
+}
+
+/**
  * 履带链节贴图：暗底 + 亮肋横条 + 中央导向齿 + 泥点，RepeatWrapping 沿 U 滚动。
  * r65 可见性重做：手机上履带条又窄又暗，64px 低对比贴图在 grazing 角被 mip 糊成
  * 一条灰带，滚动完全不可读。对策：128px 高对比（亮肋上沿 + 近黑深槽）+ 中央导向
@@ -333,7 +352,7 @@ function wheelMats() {
     c.fillRect(0, 0, S, S);
     c.beginPath();
     c.arc(cc, cc, S * 0.36, 0, Math.PI * 2);
-    c.fillStyle = '#3d464f';
+    c.fillStyle = '#4d5863';
     c.fill();
     c.beginPath();
     c.arc(cc, cc, S * 0.33, 0, Math.PI * 2);
@@ -343,7 +362,7 @@ function wheelMats() {
       const a = (i / 6) * Math.PI * 2;
       c.beginPath();
       c.arc(cc + Math.cos(a) * S * 0.24, cc + Math.sin(a) * S * 0.24, S * 0.055, 0, Math.PI * 2);
-      c.fillStyle = '#697581';
+      c.fillStyle = '#8a97a3';
       c.fill();
     }
     c.beginPath();
@@ -393,7 +412,7 @@ function addRunningGear(group, s, mats, hi, wheels) {
   for (const sd of [-1, 1]) {
     const cx = sd * s.tx;
     // 履带主体：r64 起贴链节图（静态，玩家 fancy 路径另有滚动版）
-    add(group, BOX(s.tw, s.th, s.tl), trackMat(), cx, s.th * 0.5 + 0.07, 0, 0, 0, 0, true);
+    add(group, trackGeo(s.tw, s.th, s.tl), trackMat(), cx, s.th * 0.5 + 0.07, 0, 0, 0, 0, true);
     if (!hi) continue;
     // 履带内衬（深色，制造厚度感；低细节档省略以省 draw call）
     add(group, BOX(s.tw * 0.7, s.th * 0.9, s.tl * 1.01), mats.dark, cx, s.th * 0.5 + 0.07, 0);
@@ -432,7 +451,7 @@ function buildBalanced(group, s, mats, hi, fancy) {
     for (const sd of [-1, 1]) {
       const t = sd < 0 ? texL : texR;                // 两个侧面的 UV 走向相反，反向滚
       const m = new THREE.MeshStandardMaterial({ map: t, roughness: 0.92, metalness: 0.22 });
-      add(group, BOX(s.tw, s.th, s.tl), m, sd * s.tx, s.th * 0.5 + 0.07, 0, 0, 0, 0, true);
+      add(group, trackGeo(s.tw, s.th, s.tl), m, sd * s.tx, s.th * 0.5 + 0.07, 0, 0, 0, 0, true);
     }
     tracks = { L: texL, R: texR, perMeter };
 
@@ -855,19 +874,29 @@ export class Tank {
     }
     this.turret.position.z = this.turretBaseZ - (this.recoilT / 0.12) * 0.32;
 
-    // 负重轮随行驶里程滚动；fancy 车走实例批（20 轮 1 次提交）+ 履带贴图双轨
+    // 行走机构动画：轮转 + 履带滚。
+    // 两个关键修正（r66）：
+    //   方向 —— 车头朝 +Z，滚动接触约束（触地点速度为零）要求前进时 ωx = -v/r，
+    //           之前用 += 轮子是倒转的；履带 UV 的方向推导过是对的（左右侧面
+    //           均向后滚），保持不变。
+    //   限幅 —— 物理转速在极速下 ≈58 rad/s（9 圈/秒），60fps 每帧 55°，正好
+    //           撞上"车轮效应"采样极限：6 颗螺栓间隔 60°，大脑把它收敛成
+    //           慢转甚至倒转（用户看到的方向反/不明显，一半是这个）。限到
+    //           12 rad/s（2 圈/秒，每帧 11.5°）保持高速感又不频闪。履带 UV
+    //           同理限 4 repeat/秒（极速下原本每帧滚近 1 个 repeat，纯噪声）。
+    //           限幅只动视觉，里程/碰撞等物理量不受影响。
     const dOdo = this.odometer - this._lastOdo;
     if (dOdo !== 0) {
       this._lastOdo = this.odometer;
+      const MAX_SPIN = 12;                       // rad/s
+      const MAX_UV = 4;                          // 履带 texture repeat / 秒
+      const dA = Math.max(-MAX_SPIN * dt, Math.min(MAX_SPIN * dt, dOdo / this.wheelRadius));
+      this.wheelSpin -= dA;
       if (this.wheels.length) {
-        this.wheelSpin += dOdo / this.wheelRadius;
         for (let i = 0; i < this.wheels.length; i++) this.wheels[i].rotation.x = this.wheelSpin;
       }
       if (this._wheelBatch) {
-        // 角速度与逐 Mesh 路径同一套语义：angle = 里程 ÷ 轮半径。
-        // 每帧 20 次矩阵写入（一个 dummy 复用），换 1 次 draw call 的整批轮子，
-        // CPU 开销连特效粒子的零头都不到。
-        this.wheelSpin += dOdo / this._wheelBatch.baseR;
+        // 每帧 16 次矩阵写入（一个 dummy 复用）换整批轮子 1 次提交
         const wb = this._wheelBatch;
         const dummy = _wheelDummy;
         for (let i = 0; i < wb.specs.length; i++) {
@@ -881,9 +910,10 @@ export class Tank {
         wb.mesh.instanceMatrix.needsUpdate = true;
       }
       if (this._tracks) {
-        const p = (this.odometer * this._tracks.perMeter) % 1;
-        this._tracks.L.offset.x = p;
-        this._tracks.R.offset.x = -p;
+        const dU = Math.max(-MAX_UV * dt, Math.min(MAX_UV * dt, dOdo * this._tracks.perMeter));
+        this._trackPhase = ((this._trackPhase || 0) + dU) % 1;
+        this._tracks.L.offset.x = this._trackPhase;
+        this._tracks.R.offset.x = -this._trackPhase;
       }
     }
   }
