@@ -180,9 +180,26 @@ export class TouchControls {
     this._guidedAim = false;    // 引导期间碰过右区吗
     this._bound = false;
 
-    this._onDown = (e) => this._handleDown(e);
+    this._onDown = (e) => {
+      // 真实 pointer 事件在场（Chromium 里 pointerdown 先于 touchstart 触发）：
+      // 手势期间 touch 兜底让路，同一根手指不会被两条路径各处理一遍。
+      // 注意只能在这里标——兜底路径把 touch 事件包装成"伪 pointer 事件"时
+      // 也走 _handleDown，若在那里标记，第一根手指就会把第二根挡在门外。
+      // 按手势仲裁而不是永久标志：万一某内核只发 pointerdown 不发后续事件，
+      // 手指抬起后 touch 兜底仍能接管下一个手势，输入不会整体锁死。
+      if (e.pointerType === 'touch' || e.pointerType === 'pen') this._pointerHands.add(e.pointerId);
+      this._handleDown(e);
+    };
     this._onMove = (e) => this._handleMove(e);
-    this._onUp = (e) => this._handleUp(e);
+    this._onUp = (e) => {
+      this._pointerHands.delete(e.pointerId);
+      this._handleUp(e);
+    };
+    // touch 兜底路径（老内核没有 PointerEvent 时接管，见 bind() 的仲裁注释）
+    this._pointerHands = new Set();   // 当前由 pointer 路径持有的手指（手势级仲裁）
+    this._onTouchStart = (e) => this._handleTouchStart(e);
+    this._onTouchMove = (e) => this._handleTouchMove(e);
+    this._onTouchEnd = (e) => this._handleTouchEnd(e);
     // 尺寸变了要重算角落基点，否则转屏后摇杆还停在旧位置
     this._onResize = () => {
       this._checkOrientation();
@@ -196,11 +213,33 @@ export class TouchControls {
     if (this._bound || !this.doc) return;
     this._bound = true;
     const opt = { passive: false };
+    // ---- touch 层守卫（必须先于 pointer 监听注册）----
+    // 夸克 / U4 / 老 X5 等国产内核：浏览器手势（长按选择、双击缩放、下拉刷新）
+    // 在 touch 事件层判定，touch-action:none 并不总被尊重。手指按住不动或轻移，
+    // pointer 流随即被 pointercancel 掉——右摇杆"按住开火"这种静止长按形态
+    // 正好最先中招，表现为"右手按键无响应"。在 touch 层先发制人 preventDefault，
+    // 手势起不来，pointer 事件流就完整了。带 .no-touch 的按钮跳过，点击不受影响；
+    // 菜单/面板状态（active=false）跳过，面板滚动不受影响。
+    // （不会和 pointer 路径重复处理输入：这里只调 preventDefault，不读坐标。）
+    this._onTouchGuard = (e) => {
+      if (e.target?.closest?.('.no-touch')) return;
+      if (!this.active) return;
+      e.preventDefault();
+    };
+    window.addEventListener('touchstart', this._onTouchGuard, opt);
+    window.addEventListener('touchmove', this._onTouchGuard, opt);
     // 用 window 而不是 canvas：手指滑出画布（比如压到 HUD 边缘）也不能丢事件
     window.addEventListener('pointerdown', this._onDown, opt);
     window.addEventListener('pointermove', this._onMove, opt);
     window.addEventListener('pointerup', this._onUp, opt);
     window.addEventListener('pointercancel', this._onUp, opt);
+    // ---- 老内核兜底：没有 PointerEvent（旧 X5 / 双核浏览器）时用 touch 事件跑同一套逻辑 ----
+    // 无条件绑定，靠手势级仲裁去重（见 _onDown）：pointer 手指在场时 touch 让路，
+    // Chromium（pointerdown 先于 touchstart 触发）上同一根手指不会被处理两遍。
+    window.addEventListener('touchstart', this._onTouchStart, opt);
+    window.addEventListener('touchmove', this._onTouchMove, opt);
+    window.addEventListener('touchend', this._onTouchEnd, opt);
+    window.addEventListener('touchcancel', this._onTouchEnd, opt);
     window.addEventListener('resize', this._onResize);
     window.addEventListener('orientationchange', this._onResize);
     this._checkOrientation();
@@ -209,10 +248,17 @@ export class TouchControls {
   destroy() {
     if (!this._bound) return;
     this._bound = false;
+    const opt = { passive: false };
+    window.removeEventListener('touchstart', this._onTouchGuard, opt);
+    window.removeEventListener('touchmove', this._onTouchGuard, opt);
     window.removeEventListener('pointerdown', this._onDown, { passive: false });
     window.removeEventListener('pointermove', this._onMove, { passive: false });
     window.removeEventListener('pointerup', this._onUp, { passive: false });
     window.removeEventListener('pointercancel', this._onUp, { passive: false });
+    window.removeEventListener('touchstart', this._onTouchStart, opt);
+    window.removeEventListener('touchmove', this._onTouchMove, opt);
+    window.removeEventListener('touchend', this._onTouchEnd, opt);
+    window.removeEventListener('touchcancel', this._onTouchEnd, opt);
     window.removeEventListener('resize', this._onResize);
     window.removeEventListener('orientationchange', this._onResize);
     this._el?.remove();
@@ -355,8 +401,50 @@ export class TouchControls {
     this._restMove();
   }
 
+  // ---------------- touch 兜底路径（无 PointerEvent 的老内核） ----------------
+  //
+  // 把 TouchEvent 的 changedTouches 翻译成 _handleDown/_handleMove/_handleUp
+  // 认的"伪 pointer 事件"（touch identifier ↔ pointerId）。preventDefault 在
+  // 入口统一做：老内核没有 touch-action 可依赖，必须在 touch 层压住滚动 /
+  // 长按选择 / 双击缩放，否则手指一动整套输入就被手势接管。
+
+  _asPointer(t, target) {
+    return {
+      pointerId: t.identifier,
+      pointerType: 'touch',
+      clientX: t.clientX,
+      clientY: t.clientY,
+      target,
+      // 真事件的 preventDefault 已在入口调用过，这里给个空实现占位
+      preventDefault() {},
+    };
+  }
+
+  _handleTouchStart(e) {
+    if (this._pointerHands.size) return;   // pointer 手势在场，别双份
+    if (e.target?.closest?.('.no-touch')) return;
+    if (!this.active) return;
+    e.preventDefault();
+    for (const t of e.changedTouches) this._handleDown(this._asPointer(t, e.target));
+  }
+
+  _handleTouchMove(e) {
+    if (this._pointerHands.size) return;
+    for (const t of e.changedTouches) {
+      if (t.identifier !== this.movePointer && t.identifier !== this.aimPointer) continue;
+      e.preventDefault();
+      this._handleMove(this._asPointer(t, e.target));
+    }
+  }
+
+  _handleTouchEnd(e) {
+    if (this._pointerHands.size) return;
+    for (const t of e.changedTouches) this._handleUp(this._asPointer(t, e.target));
+  }
+
   /** 摇杆、扳机、目标里的移动向量一起归零（面板弹出 / 切模式时用） */
   _stopAll() {
+    this._pointerHands.clear();   // 状态切换等于手势结束：pointer 持有记录一并清掉
     this._resetMove();
     this._releaseFire();
     this.target?.move?.(0, 0);

@@ -21,6 +21,7 @@ html, body {
   user-select: none;
   -webkit-user-select: none;
   -webkit-tap-highlight-color: transparent;
+  -webkit-touch-callout: none;   /* iOS / 部分内核长按呼出系统菜单会打断按住开火 */
   overscroll-behavior: none;
 }
 
