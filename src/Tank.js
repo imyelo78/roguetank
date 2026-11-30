@@ -209,14 +209,23 @@ function plateTexture(hex, o = {}) {
  * 交换后链节沿车长走：顶面滚动 = 履带上环前移，底面 = 下环后移，与真实履带
  * 循环一致；侧面（主贴图面）不动。仅影响 UV，几何不变。
  */
-function trackGeo(w, h, d) {
-  return geo(`tb:${w}:${h}:${d}`, () => {
+function trackGeo(w, h, d, mirrorNx) {
+  return geo(`tb:${w}:${h}:${d}:${mirrorNx ? 1 : 0}`, () => {
     const g = new THREE.BoxGeometry(w, h, d);
     const uv = g.attributes.uv;
     // 24 顶点按面序 px,nx,py,ny,pz,nz 各 4 个：py(8-11) 与 ny(12-15) 交换 uv
+    // （实测：py 原始 u 沿 +X、v 沿 −Z；ny 原始 u 沿 +X、v 沿 +Z。
+    //   交换后：py 的 u 朝 −Z，ny 的 u 朝 +Z。）
     for (let k = 8; k < 16; k++) {
       const u = uv.getX(k), v = uv.getY(k);
       uv.setXY(k, v, u);
+    }
+    // 左盒外侧面（nx，u 原始朝 +Z）与顶面（交换后 u 朝 −Z）方向相反，
+    // 单靠 offset 无法让两面同向滚动 → 镜像 nx 的 u（周期肋条纹理镜像无感），
+    // 使外侧面/顶面/底面的 u 统一后，offset=+φ 时：侧面+顶面前滚、底面后拖，
+    // 与真实履带运动学一致（r68 实测 UV 数据修正，推翻 r64 的 ±φ 反向假设）。
+    if (mirrorNx) {
+      for (let k = 4; k < 8; k++) uv.setX(k, 1 - uv.getX(k));
     }
     return g;
   });
@@ -455,9 +464,9 @@ function buildBalanced(group, s, mats, hi, fancy) {
     texL.repeat.set(ribs, 1);
     texR.repeat.set(ribs, 1);
     for (const sd of [-1, 1]) {
-      const t = sd < 0 ? texL : texR;                // 两个侧面的 UV 走向相反，反向滚
+      const t = sd < 0 ? texL : texR;                // 左盒 nx 面已在 trackGeo 镜像，两面同向滚
       const m = new THREE.MeshStandardMaterial({ map: t, roughness: 0.92, metalness: 0.22 });
-      add(group, trackGeo(s.tw, s.th, s.tl), m, sd * s.tx, s.th * 0.5 + 0.07, 0, 0, 0, 0, true);
+      add(group, trackGeo(s.tw, s.th, s.tl, sd < 0), m, sd * s.tx, s.th * 0.5 + 0.07, 0, 0, 0, 0, true);
     }
     tracks = { L: texL, R: texR, perMeter };
 
@@ -881,10 +890,11 @@ export class Tank {
     this.turret.position.z = this.turretBaseZ - (this.recoilT / 0.12) * 0.32;
 
     // 行走机构动画：轮转 + 履带滚。
-    // 两个关键修正（r66）：
-    //   方向 —— 车头朝 +Z，滚动接触约束（触地点速度为零）要求前进时 ωx = -v/r，
-    //           之前用 += 轮子是倒转的；履带 UV 的方向推导过是对的（左右侧面
-    //           均向后滚），保持不变。
+    //   方向 —— 车头朝 +Z，滚动接触约束（触地点速度为零）严格推导：
+    //           v触点 = v·ẑ + (ωx·x̂) × (−r·ŷ) = (v − r·ωx)·ẑ = 0 → ωx = +v/r，
+    //           前进时 rotation.x 必须增大（+=）。r66 曾误推成 −v/r 把符号
+    //           改反——r65 时代用户看到的"方向反"其实是 58 rad/s 未限幅时
+    //           车轮效应频闪造成的错觉，原始 += 一直是对的，r67d 起改回。
     //   限幅 —— 物理转速在极速下 ≈58 rad/s（9 圈/秒），60fps 每帧 55°，正好
     //           撞上"车轮效应"采样极限：密集放射标记（如 6 颗螺栓、十字细
     //           辐条）在大角速度下会频闪，大脑把它收敛成慢转甚至倒转（用户
@@ -898,7 +908,7 @@ export class Tank {
       const MAX_SPIN = 12;                       // rad/s
       const MAX_UV = 4;                          // 履带 texture repeat / 秒
       const dA = Math.max(-MAX_SPIN * dt, Math.min(MAX_SPIN * dt, dOdo / this.wheelRadius));
-      this.wheelSpin -= dA;
+      this.wheelSpin += dA;
       if (this.wheels.length) {
         for (let i = 0; i < this.wheels.length; i++) this.wheels[i].rotation.x = this.wheelSpin;
       }
@@ -919,8 +929,10 @@ export class Tank {
       if (this._tracks) {
         const dU = Math.max(-MAX_UV * dt, Math.min(MAX_UV * dt, dOdo * this._tracks.perMeter));
         this._trackPhase = ((this._trackPhase || 0) + dU) % 1;
+        // 两侧统一 +φ：trackGeo 已把左右外侧面/顶面的 u 都对齐到 −Z、底面 +Z，
+        // 同一个 +φ 让侧/顶面前滚、底面后拖（r68 修正，原先 R 用 −φ 是错的）
         this._tracks.L.offset.x = this._trackPhase;
-        this._tracks.R.offset.x = -this._trackPhase;
+        this._tracks.R.offset.x = this._trackPhase;
       }
     }
   }
