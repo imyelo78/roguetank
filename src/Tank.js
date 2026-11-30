@@ -362,9 +362,9 @@ function wheelMats() {
     c.arc(cc, cc, S * 0.33, 0, Math.PI * 2);
     c.fillStyle = '#20262d';
     c.fill();
-    // 十字辐条：圆头粗线，端点半径 = 0.28 + 线宽一半(0.08) = 0.36，
-    // 圆帽恰好收在轮辋环外缘上，与环无缝衔接
-    const spokeW = S * 0.16, spokeEnd = S * 0.28;
+    // 十字辐条：圆头粗线，端点半径 = 0.25 + 线宽一半(0.08) = 0.33，
+    // 圆帽恰好收在轮辋环内径上——辐条不伸进环里（用户定稿）
+    const spokeW = S * 0.16, spokeEnd = S * 0.25;
     c.strokeStyle = '#8a97a3';
     c.lineWidth = spokeW;
     c.lineCap = 'round';

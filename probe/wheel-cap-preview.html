@@ -6,7 +6,7 @@ function draw(cv, mode){
   c.beginPath(); c.arc(cc,cc,S*0.36,0,Math.PI*2); c.fillStyle='#4d5863'; c.fill();
   c.beginPath(); c.arc(cc,cc,S*0.33,0,Math.PI*2); c.fillStyle= mode==='new'?'#20262d':'#2a3138'; c.fill();
   if(mode==='new'){
-    const spokeW=S*0.16, spokeEnd=S*0.28;
+    const spokeW=S*0.16, spokeEnd=S*0.25;
     c.strokeStyle='#8a97a3'; c.lineWidth=spokeW; c.lineCap='round';
     c.beginPath();
     c.moveTo(cc,cc-spokeEnd); c.lineTo(cc,cc+spokeEnd);
