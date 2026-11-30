@@ -169,6 +169,7 @@ globalThis.document = {
 const { TouchControls } = await import('../src/input/touch.js');
 const calls = { move: [], aim: [], fire: [] };
 const tc = new TouchControls();
+tc._touchPrimary = false;   // [8]~[10] 专测 pointer 接线路径：显式关掉 touch 主路径
 tc.setTarget({
   enabled: () => true,
   move: (x, z) => calls.move.push([x, z]),
@@ -297,6 +298,7 @@ store.clear();   // 假装是第一次玩（复用 [9] 的假 localStorage）
 
 const gcalls = { move: [], aim: [], fire: [] };
 const tc3 = new TouchControls();
+tc3._touchPrimary = false;
 tc3.setTarget({
   enabled: () => true,
   move: (x, z) => gcalls.move.push([x, z]),
@@ -317,6 +319,7 @@ assert.ok(gcalls.fire.includes(true), '引导期间操作照常生效（引导�
 // 见过之后不再弹
 created.length = 0;
 const tc4 = new TouchControls();
+tc4._touchPrimary = false;
 tc4.setTarget({ enabled: () => true, move: () => {}, aim: () => {}, fire: () => {} });
 tc4.refresh();
 assert.ok(!created.some((el) => el.className === 'touch-guide'), '见过一次就不再弹');
@@ -365,7 +368,7 @@ guardStart(gEv(null));
 assert.equal(prevented, 2, '菜单/面板态不应 preventDefault（否则面板滚不动）');
 ok('守卫先于 pointer 注册、只拦战斗中的画布触摸、按钮与菜单不受影响');
 
-console.log('\n[12] 老内核 touch 兜底 + 双路径仲裁');
+console.log('\n[12] 触屏设备 touch 主路径（夸克等多指修复）');
 
 const win3 = {
   innerWidth: 800,
@@ -373,7 +376,7 @@ const win3 = {
   _ls: {},
   addEventListener(t, fn) { (this._ls[t] ??= []).push(fn); },
   removeEventListener() {},
-  matchMedia: () => ({ matches: true }),
+  matchMedia: () => ({ matches: true }),   // 触屏设备 → touch 主路径
 };
 globalThis.window = win3;
 const calls6 = { move: [], aim: [], fire: [] };
@@ -386,26 +389,39 @@ tc6.setTarget({
 });
 calls6.move.length = 0; calls6.fire.length = 0;   // setTarget 会推一次 fire(false)，清基线
 
-// 模拟旧 X5 / 双核内核：只发 touch 事件，pointer 永远不来 —— 兜底路径应完整接管
 const touch = (id, x, y) => ({ identifier: id, clientX: x, clientY: y });
 const tEv = (changed) => ({ target: null, preventDefault() {}, changedTouches: changed });
 const M2 = padCenter('move', 800, 400);   // (112, 288)
 const A2 = padCenter('aim', 800, 400);    // (688, 288)
 
+// ---- 夸克症状复现：左指按住的同时右指按下再开火 ----
+// 修复前 pointer 多指在这类内核上丢事件；现在触屏一律走 touch 主路径，
+// 每根手指带独立 identifier，changedTouches 各自投递，互不干扰。
 win3._ls.touchstart.forEach((fn) => fn(tEv([touch(1, M2.x + 8, M2.y + 8)])));
-assert.equal(tc6.movePointer, 1, 'touch 兜底：左指抓住走位摇杆');
+assert.equal(tc6.movePointer, 1, '左指抓住走位摇杆');
 assert.deepEqual(calls6.fire, [], '左指按下不开火');
 win3._ls.touchstart.forEach((fn) => fn(tEv([touch(2, A2.x + 8, A2.y + 8)])));
-assert.deepEqual(calls6.fire, [true], 'touch 兜底：右指按下应开火（老内核右手不再失灵）');
-win3._ls.touchmove.forEach((fn) => fn(tEv([touch(2, A2.x, A2.y - 56)])));
-assert.equal(calls6.aim.length, 1, 'touch 兜底：右摇杆出死区应给朝向');
+assert.deepEqual(calls6.fire, [true], '左指在场时右指按下必须开火（双指同用的核心）');
+assert.equal(tc6.aimPointer, 2, '右指抓住瞄准摇杆');
+// 双指同时各自移动：move 与 aim 都要有响应
+win3._ls.touchmove.forEach((fn) => fn(tEv([touch(1, M2.x, M2.y - 60), touch(2, A2.x, A2.y - 56)])));
+const lm2 = calls6.move.at(-1);
+assert.ok(lm2[1] < 0, '双指同推时走位仍生效（z<0）');
+assert.equal(calls6.aim.length, 1, '双指同推时瞄准仍生效');
 assert.ok(angNear(calls6.aim[0], Math.PI), '上推应为 ±π');
+// 一根手指抬起，另一根不受影响
 win3._ls.touchend.forEach((fn) => fn(tEv([touch(2, A2.x, A2.y)])));
-assert.deepEqual(calls6.fire, [true, false], 'touchend 应松开扳机');
-ok('无 PointerEvent 的老内核：touch 兜底完整接管（左走右打）');
+assert.deepEqual(calls6.fire, [true, false], '右指抬起松开扳机');
+assert.equal(tc6.movePointer, 1, '左指仍按着，走位摇杆不能被误清');
+win3._ls.touchmove.forEach((fn) => fn(tEv([touch(1, M2.x + 40, M2.y)])));
+assert.ok(calls6.move.at(-1)[0] > 0, '右指抬起后左指继续推仍生效');
+win3._ls.touchend.forEach((fn) => fn(tEv([touch(1, M2.x, M2.y)])));
+tc6._stopAll();
+ok('双指并发：左走右打同时生效、单指抬起不影响另一根（夸克症状）');
 
-// 双路径仲裁：pointer 事件在场（Chromium 指针先于 touch 触发），touch 兜底必须让路，
-// 否则同一根手指被两条路径各处理一遍 —— fire 双份、move 翻倍。
+// ---- 仲裁：touch 主路径在场，pointer 的 touch 分支必须让路 ----
+// Chromium 里 pointerdown 先于 touchstart 触发；若两条路径都收，同一根手指
+// 会被各处理一遍（fire 双份、move 翻倍）。
 const calls7 = { fire: [] };
 const tc7 = new TouchControls();
 tc7.setTarget({
@@ -414,20 +430,22 @@ tc7.setTarget({
   aim: () => {},
   fire: (on) => calls7.fire.push(on),
 });
+calls7.fire.length = 0;
 const pd = {
   pointerType: 'touch', pointerId: 9,
   clientX: A2.x, clientY: A2.y, target: null, preventDefault() {},
 };
-win3._ls.pointerdown.forEach((fn) => fn(pd));
-const fireLen = calls7.fire.length;
 win3._ls.touchstart.forEach((fn) => fn(tEv([touch(2, A2.x, A2.y)])));
-win3._ls.touchmove.forEach((fn) => fn(tEv([touch(2, A2.x, A2.y - 20)])));
-assert.equal(calls7.fire.length, fireLen, 'pointer 在场时 touch 兜底让路：不应二次开火');
-assert.equal(tc7.aimPointer, 9, '事件只归 pointer 路径处理');
+assert.deepEqual(calls7.fire, [true], 'touch 主路径正常接管');
+const fireLen = calls7.fire.length;
+win3._ls.pointerdown.forEach((fn) => fn(pd));
+assert.equal(calls7.fire.length, fireLen, 'touch 主路径在场时 pointer 的 touch 分支让路：不二次开火');
+assert.equal(tc7.aimPointer, 2, '手指归 touch 路径持有，pointer 不该抢走');
+win3._ls.touchend.forEach((fn) => fn(tEv([touch(2, A2.x, A2.y)])));
 tc7._stopAll();
 tc6._stopAll();
 tc5._stopAll();
 tc._stopAll();
-ok('双路径仲裁：pointer 手指在场时 touch 兜底让路，不二次开火');
+ok('双路径仲裁：触屏上 pointer 让路，不会双份处理');
 
 console.log(`\n触屏输入 ${pass} 项通过\n`);

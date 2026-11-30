@@ -181,22 +181,19 @@ export class TouchControls {
     this._bound = false;
 
     this._onDown = (e) => {
-      // 真实 pointer 事件在场（Chromium 里 pointerdown 先于 touchstart 触发）：
-      // 手势期间 touch 兜底让路，同一根手指不会被两条路径各处理一遍。
-      // 注意只能在这里标——兜底路径把 touch 事件包装成"伪 pointer 事件"时
-      // 也走 _handleDown，若在那里标记，第一根手指就会把第二根挡在门外。
-      // 按手势仲裁而不是永久标志：万一某内核只发 pointerdown 不发后续事件，
-      // 手指抬起后 touch 兜底仍能接管下一个手势，输入不会整体锁死。
-      if (e.pointerType === 'touch' || e.pointerType === 'pen') this._pointerHands.add(e.pointerId);
+      // 触屏设备上 touch 事件是主路径：它是安卓 WebView 原生多指 API，带稳定
+      // identifier，所有内核（包括夸克 / U4 / 老 X5）都保证把每一根手指的
+      // down/move/end 完整投递。而 pointer events 的多指并发在这类内核上
+      // 实测不可靠——"左手按住 + 右手开火"时第二根手指的事件会丢，表现为
+      // 单指正常、双指失灵。所以触屏上 pointer 的 touch 分支直接让路，
+      // pointer 只服务鼠标（_handleDown 自己挡）和触屏设备上的触控笔。
+      if (this._touchPrimary && e.pointerType === 'touch') return;
       this._handleDown(e);
     };
     this._onMove = (e) => this._handleMove(e);
-    this._onUp = (e) => {
-      this._pointerHands.delete(e.pointerId);
-      this._handleUp(e);
-    };
-    // touch 兜底路径（老内核没有 PointerEvent 时接管，见 bind() 的仲裁注释）
-    this._pointerHands = new Set();   // 当前由 pointer 路径持有的手指（手势级仲裁）
+    this._onUp = (e) => this._handleUp(e);
+    // 触屏主路径开关（bind 时按设备能力定，真触摸事件到来后再兜底纠正一次）
+    this._touchPrimary = false;
     this._onTouchStart = (e) => this._handleTouchStart(e);
     this._onTouchMove = (e) => this._handleTouchMove(e);
     this._onTouchEnd = (e) => this._handleTouchEnd(e);
@@ -213,14 +210,17 @@ export class TouchControls {
     if (this._bound || !this.doc) return;
     this._bound = true;
     const opt = { passive: false };
+    // 主路径选择：触屏设备上一律由 touch 事件驱动摇杆（多指投递最可靠，
+    // 见 _onDown 的说明）；pointer 事件留给鼠标与触屏设备上的笔。
+    // 纯桌面（无触摸能力）上 touch 事件永远不会来，等于自动回到 pointer 路径。
+    this._touchPrimary = this._isTouchDevice();
     // ---- touch 层守卫（必须先于 pointer 监听注册）----
     // 夸克 / U4 / 老 X5 等国产内核：浏览器手势（长按选择、双击缩放、下拉刷新）
     // 在 touch 事件层判定，touch-action:none 并不总被尊重。手指按住不动或轻移，
-    // pointer 流随即被 pointercancel 掉——右摇杆"按住开火"这种静止长按形态
-    // 正好最先中招，表现为"右手按键无响应"。在 touch 层先发制人 preventDefault，
-    // 手势起不来，pointer 事件流就完整了。带 .no-touch 的按钮跳过，点击不受影响；
-    // 菜单/面板状态（active=false）跳过，面板滚动不受影响。
-    // （不会和 pointer 路径重复处理输入：这里只调 preventDefault，不读坐标。）
+    // 后续事件流就被手势接管——右摇杆"按住开火"这种静止长按形态正好最先中招。
+    // 在 touch 层先发制人 preventDefault，手势起不来，事件流就完整了。
+    // 带 .no-touch 的按钮跳过，点击不受影响；菜单/面板状态（active=false）跳过，
+    // 面板滚动不受影响。
     this._onTouchGuard = (e) => {
       if (e.target?.closest?.('.no-touch')) return;
       if (!this.active) return;
@@ -233,9 +233,9 @@ export class TouchControls {
     window.addEventListener('pointermove', this._onMove, opt);
     window.addEventListener('pointerup', this._onUp, opt);
     window.addEventListener('pointercancel', this._onUp, opt);
-    // ---- 老内核兜底：没有 PointerEvent（旧 X5 / 双核浏览器）时用 touch 事件跑同一套逻辑 ----
-    // 无条件绑定，靠手势级仲裁去重（见 _onDown）：pointer 手指在场时 touch 让路，
-    // Chromium（pointerdown 先于 touchstart 触发）上同一根手指不会被处理两遍。
+    // ---- touch 主路径：摇杆的全部触摸输入都从这里走 ----
+    // 触屏设备上 pointer 的 touch 分支已被 _onDown 拦掉，不会双份；
+    // 非触屏设备 touch 事件不来，这几条监听等于空挂。
     window.addEventListener('touchstart', this._onTouchStart, opt);
     window.addEventListener('touchmove', this._onTouchMove, opt);
     window.addEventListener('touchend', this._onTouchEnd, opt);
@@ -421,7 +421,9 @@ export class TouchControls {
   }
 
   _handleTouchStart(e) {
-    if (this._pointerHands.size) return;   // pointer 手势在场，别双份
+    // 双保险：bind 时探测漏了（内核谎报触摸能力）也没关系，真触摸一到就切主路径，
+    // 下一根手指起 pointer 的 touch 分支就不再接收。
+    this._touchPrimary = true;
     if (e.target?.closest?.('.no-touch')) return;
     if (!this.active) return;
     e.preventDefault();
@@ -429,7 +431,6 @@ export class TouchControls {
   }
 
   _handleTouchMove(e) {
-    if (this._pointerHands.size) return;
     for (const t of e.changedTouches) {
       if (t.identifier !== this.movePointer && t.identifier !== this.aimPointer) continue;
       e.preventDefault();
@@ -438,13 +439,11 @@ export class TouchControls {
   }
 
   _handleTouchEnd(e) {
-    if (this._pointerHands.size) return;
     for (const t of e.changedTouches) this._handleUp(this._asPointer(t, e.target));
   }
 
   /** 摇杆、扳机、目标里的移动向量一起归零（面板弹出 / 切模式时用） */
   _stopAll() {
-    this._pointerHands.clear();   // 状态切换等于手势结束：pointer 持有记录一并清掉
     this._resetMove();
     this._releaseFire();
     this.target?.move?.(0, 0);
