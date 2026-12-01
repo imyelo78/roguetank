@@ -424,25 +424,34 @@ function trackMat() {
 // 所以大量敌人时的开销不变。
 // ======================================================================
 function addRunningGear(group, s, mats, hi, wheels) {
+  // r71 履带改「环绕式」轮廓（对照 3dtank 实拍截图）：侧视应是
+  // 上条 + 前后端板 + 下条围出一圈，负重轮嵌在圈里「压在履带上」，
+  // 而不是一整块实心侧板（轮子要么被挡死、要么凸出板外 0.087）。
+  // 上/下条仍占满履带宽 —— 40° 主视角看到的滚动带面积不变，
+  // 轮廓外缘(1.35)/顶(0.73)/底(0.07)与旧实心盒完全一致。
+  // 低模档（合批敌人）保持实心盒：没轮子，开敞口只会露出空腔，
+  // 且合批系统按「每车 2 个履带实例」计容量（见 tankbatch.test）。
+  const runH = 0.09;
+  const yTop = s.wr * 2 + 0.12 + runH * 0.5;   // 上条底 = 轮顶(0.64)：轮压上条
+  const yBot = 0.115;                          // 下条顶 0.16，轮底 0.12 压入 0.04
+  const px = s.tx + s.tw * 0.37;               // 端板中心 x（贴外缘，外侧面与履带齐平）
+  const pH = yTop - yBot + 0.1;                // 端板高，上下各搭进条带 0.05
   for (const sd of [-1, 1]) {
-    const cx = sd * s.tx;
-    // 履带主体：r64 起贴链节图（静态，玩家 fancy 路径另有滚动版）
-    add(group, trackGeo(s.tw, s.th, s.tl), trackMat(), cx, s.th * 0.5 + 0.07, 0, 0, 0, 0, true);
-    if (!hi) continue;
-    // 履带内衬（深色，制造厚度感；低细节档省略以省 draw call）
-    add(group, BOX(s.tw * 0.7, s.th * 0.9, s.tl * 1.01), mats.dark, cx, s.th * 0.5 + 0.07, 0);
-
-    const wx = sd * (s.tx + s.tw * 0.5 - 0.035);
+    if (!hi) {
+      add(group, trackGeo(s.tw, s.th, s.tl), trackMat(), sd * s.tx, s.th * 0.5 + 0.07, 0, 0, 0, 0, true);
+      continue;
+    }
+    add(group, trackGeo(s.tw, runH, s.tl), trackMat(), sd * s.tx, yTop, 0, 0, 0, 0, true);
+    add(group, trackGeo(s.tw, runH, s.tl), trackMat(), sd * s.tx, yBot, 0, 0, 0, 0, true);
+    // 前后端板（近似绕过诱导轮的弧段，静态贴图）→ 合并 1 mesh
+    add(group, mergeParts([
+      { g: BOX(s.tw * 0.26, pH, 0.12), x: sd * px, y: (yTop + yBot) * 0.5, z: s.tl * 0.5 - 0.06 },
+      { g: BOX(s.tw * 0.26, pH, 0.12), x: sd * px, y: (yTop + yBot) * 0.5, z: -(s.tl * 0.5 - 0.06) },
+    ]), trackMat(), 0, 0, 0, 0, 0, 0, true);
+    const wx = sd * s.tx;                      // r71 轮子内收：外缘缩进履带外缘之内
     const wy = s.wr + 0.12;
     const z0 = -s.tl * 0.5 + 0.44;
     const z1 = s.tl * 0.5 - 0.44;
-    // 接地履带底面（r69）：轮子比履带盒凸出 ~0.1，侧后视角下轮子正下方
-    // 只剩一条缝露出地面，读起来像"骑在轮子上跑"。在轮下垫一条贴地段：
-    // 顶面与轮底齐平（y=0.12）、宽度盖住轮子接地面并略凸出外缘，
-    // 用履带链节贴图 → 轮子"压在履带上"的读感（静态贴图即可，这条
-    // 底面从 40° 主视角几乎看不到滚动，不值得为它多养一份滚动贴图）。
-    // trackGeo 让顶面 u 沿车长，链节方向与侧带一致。
-    add(group, trackGeo(s.tw * 0.5, 0.1, s.tl), trackMat(), wx, 0.07, 0, 0, 0, 0, true);
     for (let i = 0; i < s.n; i++) {
       const zz = s.n === 1 ? 0 : z0 + ((z1 - z0) * i) / (s.n - 1);
       wheels.push(add(group, CYLX(s.wr, s.wr, s.tw * 0.42, 12), mats.wheel, wx, wy, zz));
@@ -473,17 +482,28 @@ function buildBalanced(group, s, mats, hi, fancy) {
     const perMeter = ribs / s.tl;                    // 每米滚过的链节数
     texL.repeat.set(ribs, 1);
     texR.repeat.set(ribs, 1);
+    // r71 环绕式轮廓：上/下条共用同一张滚动贴图（offset 一次更新、两条同滚；
+    // 底面 ny 的 u 朝 +Z，同一 offset 下与顶面反向 —— 与真实履带
+    // 「上条前卷、下条后拖」一致）；前后端板静态近似弧段。
+    const runH = 0.09;
+    const yTop = s.wr * 2 + 0.12 + runH * 0.5;
+    const yBot = 0.115;
     for (const sd of [-1, 1]) {
       const t = sd < 0 ? texL : texR;                // 左盒 nx 面已在 trackGeo 镜像，两面同向滚
       const m = new THREE.MeshStandardMaterial({ map: t, roughness: 0.92, metalness: 0.22 });
-      add(group, trackGeo(s.tw, s.th, s.tl, sd < 0), m, sd * s.tx, s.th * 0.5 + 0.07, 0, 0, 0, 0, true);
+      add(group, trackGeo(s.tw, runH, s.tl, sd < 0), m, sd * s.tx, yTop, 0, 0, 0, 0, true);
+      add(group, trackGeo(s.tw, runH, s.tl, sd < 0), m, sd * s.tx, yBot, 0, 0, 0, 0, true);
+      add(group, mergeParts([
+        { g: BOX(s.tw * 0.26, yTop - yBot + 0.1, 0.12), x: sd * (s.tx + s.tw * 0.37), y: (yTop + yBot) * 0.5, z: s.tl * 0.5 - 0.06 },
+        { g: BOX(s.tw * 0.26, yTop - yBot + 0.1, 0.12), x: sd * (s.tx + s.tw * 0.37), y: (yTop + yBot) * 0.5, z: -(s.tl * 0.5 - 0.06) },
+      ]), trackMat(), 0, 0, 0, 0, 0, 0, true);
     }
     tracks = { L: texL, R: texR, perMeter };
 
     // ---- 负重轮：单批 InstancedMesh（20 个轮子 1 次 draw call），按里程转 ----
     // 之前焊成整体省 draw call，代价是轮子不动；改成实例化后轮转 + 履带滚一起到位，
     // 帧成本：每帧 20 次矩阵写入 + 1 次提交（对照焊死 = 1 次提交但不转，逐 Mesh = 18 次）。
-    const wx = s.tx + s.tw * 0.5 - 0.035;
+    const wx = s.tx;                               // r71 轮子内收：外缘(1.18)缩进履带外缘(1.35)内
     const wy = s.wr + 0.12;
     const z0 = -s.tl * 0.5 + 0.44;
     const z1 = s.tl * 0.5 - 0.44;
