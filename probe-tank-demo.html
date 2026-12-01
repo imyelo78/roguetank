@@ -64,6 +64,7 @@
 <script type="module">
 import * as THREE from './vendor/three.module.js';
 import { Tank } from './src/Tank.js';
+import { updateBatches } from './src/TankBatch.js';
 
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
 renderer.setSize(innerWidth, innerHeight);
@@ -95,6 +96,8 @@ scene.add(grid);
 const common = { team: 'player', chassis: 'panther', detail: 'high', hp: 100, idLamp: true };
 const legacy = new Tank(scene, { ...common, x: -3.6, z: 0, rotY: 0.5, fancy: false });
 const fancy  = new Tank(scene, { ...common, x:  3.6, z: 0, rotY: 0.5, fancy: true });
+// r73 验证：低模合批敌人（环绕履带 + 单色轮子，静态不滚）
+const lowEnemy = new Tank(scene, { team: 'enemy', chassis: 'panther', detail: 'low', hp: 100, idLamp: false, x: 3.6, z: 6.5, rotY: 0.5 });
 
 // 相机环绕
 const orbit = { a: 0.6, r: 9.5, h: 3.2 };
@@ -139,6 +142,8 @@ function loop(now) {
   fancy.odometer += 3.2 * dt;
   legacy.update(dt);
   fancy.update(dt);
+  lowEnemy.update(dt);
+  updateBatches();                       // r73：低模敌人走合批，每帧刷实例
   if (Math.floor(t * 0.8) !== Math.floor((t - dt) * 0.8)) { legacy.recoil(); fancy.recoil(); }
   legacy.aimTowards(Math.sin(t * 0.6) * 1.1, dt, 1.6);
   fancy.aimTowards(Math.sin(t * 0.6) * 1.1, dt, 1.6);

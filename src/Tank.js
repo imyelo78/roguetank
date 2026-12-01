@@ -423,35 +423,40 @@ function trackMat() {
 // 那几个三角面显眼得多。轮子只有玩家高模有（hi），敌人低模仍然不建，
 // 所以大量敌人时的开销不变。
 // ======================================================================
+// r72/r73：履带端墙 —— 占满履带宽度的整面（正面=完整履带端面，对应真实
+// 坦克绕诱导轮的弧面；侧面=0.12 薄边收在圈两端，不破坏轮子开口）。
+// 四面（左右履带 × 前后端）合并成一块 geo() 缓存几何：合批系统按
+// (geometry,material) uuid 分批，每车一块新几何 = 每车一个批次 = draw call 爆炸。
+function trackWallsGeo(s, yTop, yBot) {
+  const pH = yTop - yBot + 0.05;               // 上下各搭进条带 0.025，藏在条带后面
+  return geo(`tbwall:${s.tw}:${pH}:${s.tl}`, () => mergeParts(
+    [-1, 1].flatMap((sd) => [1, -1].map((e) => ({
+      g: BOX(s.tw, pH, 0.12),
+      x: sd * s.tx, y: (yTop + yBot) * 0.5, z: e * (s.tl * 0.5 - 0.06),
+    })))
+  ));
+}
+
 function addRunningGear(group, s, mats, hi, wheels) {
-  // r71 履带改「环绕式」轮廓（对照 3dtank 实拍截图）：侧视应是
-  // 上条 + 前后端板 + 下条围出一圈，负重轮嵌在圈里「压在履带上」，
-  // 而不是一整块实心侧板（轮子要么被挡死、要么凸出板外 0.087）。
-  // 上/下条仍占满履带宽 —— 40° 主视角看到的滚动带面积不变，
-  // 轮廓外缘(1.35)/顶(0.73)/底(0.07)与旧实心盒完全一致。
-  // 低模档（合批敌人）保持实心盒：没轮子，开敞口只会露出空腔，
-  // 且合批系统按「每车 2 个履带实例」计容量（见 tankbatch.test）。
+  // r71 环绕式轮廓（对照 3dtank 实拍截图）：侧视是上条 + 前后端墙 + 下条
+  // 围出一圈，负重轮嵌在圈里「压在履带上」，而不是一整块实心侧板
+  // （轮子要么被挡死、要么凸出板外 0.087）。上/下条占满履带宽 ——
+  // 40° 主视角看到的滚动带面积不变，轮廓外缘(1.35)/顶(0.73)/底(0.07)
+  // 与旧实心盒完全一致。
+  // r73 起低模合批敌人/队友也用同一套轮廓 + 轮子（mats.wheel 单色，
+  // 十字辐条只存在于玩家 fancy 路径）：
+  //   - 履带不滚动、轮子不转 —— 合批共享材质无法逐实例偏移 UV，
+  //     轮子矩阵也由批次接管；低模车小且远，无感。
+  //   - 每车实例数 2 → 21（上/下条 2×2 + 端墙 1 + 负重轮 12 + 诱导轮 4），
+  //     draw call 不变（仍按材质各 1 批）。
   const runH = 0.09;
   const yTop = s.wr * 2 + 0.12 + runH * 0.5;   // 上条底 = 轮顶(0.64)：轮压上条
   const yBot = 0.115;                          // 下条顶 0.16，轮底 0.12 压入 0.04
-  // r72 端板改占满履带宽度的整面端墙：正面看是完整的履带端面
-  // （真实坦克正面是履带绕过诱导轮的弧面，窄条板会露出"缺一块"）；
-  // 侧面看仍是 0.12 薄边、恰好收在圈两端，不破坏侧视开口。
-  // 高度上下各搭进条带 0.025（藏在条带后面，不外露不穿顶）。
-  const pH = yTop - yBot + 0.05;
+  add(group, trackWallsGeo(s, yTop, yBot), trackMat(), 0, 0, 0, 0, 0, 0, true);
   for (const sd of [-1, 1]) {
-    if (!hi) {
-      add(group, trackGeo(s.tw, s.th, s.tl), trackMat(), sd * s.tx, s.th * 0.5 + 0.07, 0, 0, 0, 0, true);
-      continue;
-    }
     add(group, trackGeo(s.tw, runH, s.tl), trackMat(), sd * s.tx, yTop, 0, 0, 0, 0, true);
     add(group, trackGeo(s.tw, runH, s.tl), trackMat(), sd * s.tx, yBot, 0, 0, 0, 0, true);
-    // 前后端墙（静态贴图）→ 合并 1 mesh
-    add(group, mergeParts([
-      { g: BOX(s.tw, pH, 0.12), x: sd * s.tx, y: (yTop + yBot) * 0.5, z: s.tl * 0.5 - 0.06 },
-      { g: BOX(s.tw, pH, 0.12), x: sd * s.tx, y: (yTop + yBot) * 0.5, z: -(s.tl * 0.5 - 0.06) },
-    ]), trackMat(), 0, 0, 0, 0, 0, 0, true);
-    const wx = sd * s.tx;                      // r71 轮子内收：外缘缩进履带外缘之内
+    const wx = sd * s.tx;                      // 轮子内收：外缘缩进履带外缘之内
     const wy = s.wr + 0.12;
     const z0 = -s.tl * 0.5 + 0.44;
     const z1 = s.tl * 0.5 - 0.44;
@@ -496,13 +501,9 @@ function buildBalanced(group, s, mats, hi, fancy) {
       const m = new THREE.MeshStandardMaterial({ map: t, roughness: 0.92, metalness: 0.22 });
       add(group, trackGeo(s.tw, runH, s.tl, sd < 0), m, sd * s.tx, yTop, 0, 0, 0, 0, true);
       add(group, trackGeo(s.tw, runH, s.tl, sd < 0), m, sd * s.tx, yBot, 0, 0, 0, 0, true);
-    // r72 端板改占满履带宽度的整面端墙（正面看是完整履带端面，
-    // 侧面仍是 0.12 薄边不破坏开口），高上下各搭 0.025 藏进条带。
-    add(group, mergeParts([
-      { g: BOX(s.tw, yTop - yBot + 0.05, 0.12), x: sd * s.tx, y: (yTop + yBot) * 0.5, z: s.tl * 0.5 - 0.06 },
-      { g: BOX(s.tw, yTop - yBot + 0.05, 0.12), x: sd * s.tx, y: (yTop + yBot) * 0.5, z: -(s.tl * 0.5 - 0.06) },
-    ]), trackMat(), 0, 0, 0, 0, 0, 0, true);
     }
+    // r72 端墙（四面合一缓存几何，r73 起与合批敌人共用）
+    add(group, trackWallsGeo(s, yTop, yBot), trackMat(), 0, 0, 0, 0, 0, 0, true);
     tracks = { L: texL, R: texR, perMeter };
 
     // ---- 负重轮：单批 InstancedMesh（20 个轮子 1 次 draw call），按里程转 ----
@@ -818,12 +819,13 @@ export class Tank {
     }
 
     // ---- 合批：低模（敌人、队友）交给 InstancedMesh ----
-    // 高细节车（玩家自己）有负重轮滚动、部件也更多，只有 1 辆，留在原路上省事。
-    // 低模没有任何逐件动画（轮子都不建），整车的可见状态 = 车体矩阵 × 炮塔矩阵，
-    // 正好能压进实例矩阵里。注册后这些 Mesh 会从场景图里摘掉，只留变换节点。
+    // 高细节车（玩家自己）有负重轮滚动、履带 UV 滚动，只有 1 辆，留在原路上。
+    // r73 起低模也有轮子和环绕履带，但都是静态的（轮子矩阵由批次接管、
+    // 共享材质无法逐实例偏移 UV），整车的可见状态 = 车体矩阵 × 炮塔矩阵，
+    // 依旧能压进实例矩阵里。注册后这些 Mesh 会从场景图里摘掉，只留变换节点。
     this._parts = null;
     this._batch = null;
-    if (!hi && opts.batch !== false && this.wheels.length === 0) {
+    if (!hi && opts.batch !== false) {
       batchFor(scene).register(this);
     }
 
@@ -947,7 +949,7 @@ export class Tank {
       const MAX_UV = 2.5;                        // 履带 texture repeat / 秒
       const dA = Math.max(-MAX_SPIN * dt, Math.min(MAX_SPIN * dt, dOdo / this.wheelRadius));
       this.wheelSpin += dA;
-      if (this.wheels.length) {
+      if (this.wheels.length && !this._batch) {   // 合批车的轮子矩阵归批次管，跳过
         for (let i = 0; i < this.wheels.length; i++) this.wheels[i].rotation.x = this.wheelSpin;
       }
       if (this._wheelBatch) {

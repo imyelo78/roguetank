@@ -66,9 +66,10 @@ console.log('\n[2] 实例矩阵 == 车体矩阵 × 部件本地矩阵');
     }
     checked++;
   }
-  // r54 删了斜首上装甲，一辆低模车从 9 件降到 8 件（2 履带 + 车体 + 炮塔 + 炮盾 +
-  // 车长塔 + 炮管 + 炮口制退器）。零件数只增不减的那种"顺手加回去"会被这里拦下。
-  assert.ok(checked >= 8, '一辆低模车至少 8 个部件都要对上');
+  // r54 删了斜首上装甲，一辆低模车从 9 件降到 8 件；r73 低模换环绕式履带
+  // （上/下条 2×2 + 端墙 1 + 负重轮 12 + 诱导轮 4）后涨回 27 件左右。
+  // 零件数只增不减的那种"顺手加回去"会被这里拦下，所以要同步抬高下限。
+  assert.ok(checked >= 20, '一辆低模车至少 20 个部件都要对上');
   ok(`${checked} 个部件的实例矩阵与场景图完全一致（含炮塔角/后座/倾斜）`);
 }
 
@@ -83,13 +84,23 @@ console.log('\n[3] 容量按「车数 × 每车实例数」算，履带不会写
   }
   updateBatches();
   const b = batchFor(scene3);
-  const track = [...b.parts.values()].find((pb) => pb.perTank === 2);
-  assert.ok(track, '左右履带应共用一个部件批，每车 2 个实例');
-  assert.equal(track.n, 140, '70 辆车的履带应有 140 个实例');
-  assert.ok(track.mesh.instanceMatrix.count >= track.n,
-    `实例缓冲必须装得下：${track.mesh.instanceMatrix.count} < ${track.n}`);
-  assert.equal(track.mesh.count, track.n, '绘制的实例数要与写入的一致');
-  ok(`70 辆车 → 履带 ${track.n} 个实例，缓冲 ${track.mesh.instanceMatrix.count} 装得下`);
+  // r73：低模也是环绕式履带。上/下条尺寸相同 → 同几何同批，每车 4 实例；
+  // 诱导轮（同几何）也是每车 4；负重轮每车 12；端墙四面合一每车 1。
+  const pbs = [...b.parts.values()];
+  const quads = pbs.filter((pb) => pb.perTank === 4);
+  assert.equal(quads.length, 2, '履带上/下条与诱导轮应各成一个每车4实例的批');
+  for (const pb of quads) {
+    assert.equal(pb.n, 280, `每车4实例×70车=280（实际 ${pb.n}）`);
+    assert.ok(pb.mesh.instanceMatrix.count >= pb.n,
+      `实例缓冲必须装得下：${pb.mesh.instanceMatrix.count} < ${pb.n}`);
+    assert.equal(pb.mesh.count, pb.n, '绘制的实例数要与写入的一致');
+  }
+  const road = pbs.find((pb) => pb.perTank === 12);
+  assert.ok(road, '负重轮应成一个每车12实例的批');
+  assert.equal(road.n, 840, '70 辆车的负重轮应有 840 个实例');
+  const walls = pbs.find((pb) => pb.perTank === 1 && pb.n === 70 && pb.mesh.geometry.index === null);
+  assert.ok(walls, '端墙四面合一（mergeParts 非索引几何）应成一个每车1实例的批');
+  ok(`70 辆车 → 履带条/诱导轮 280×2 + 负重轮 840 + 端墙 70 个实例，缓冲全部装得下`);
 }
 
 console.log('\n[4] 移除后自动收尸');
