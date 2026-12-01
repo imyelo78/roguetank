@@ -434,8 +434,11 @@ function addRunningGear(group, s, mats, hi, wheels) {
   const runH = 0.09;
   const yTop = s.wr * 2 + 0.12 + runH * 0.5;   // 上条底 = 轮顶(0.64)：轮压上条
   const yBot = 0.115;                          // 下条顶 0.16，轮底 0.12 压入 0.04
-  const px = s.tx + s.tw * 0.37;               // 端板中心 x（贴外缘，外侧面与履带齐平）
-  const pH = yTop - yBot + 0.1;                // 端板高，上下各搭进条带 0.05
+  // r72 端板改占满履带宽度的整面端墙：正面看是完整的履带端面
+  // （真实坦克正面是履带绕过诱导轮的弧面，窄条板会露出"缺一块"）；
+  // 侧面看仍是 0.12 薄边、恰好收在圈两端，不破坏侧视开口。
+  // 高度上下各搭进条带 0.025（藏在条带后面，不外露不穿顶）。
+  const pH = yTop - yBot + 0.05;
   for (const sd of [-1, 1]) {
     if (!hi) {
       add(group, trackGeo(s.tw, s.th, s.tl), trackMat(), sd * s.tx, s.th * 0.5 + 0.07, 0, 0, 0, 0, true);
@@ -443,10 +446,10 @@ function addRunningGear(group, s, mats, hi, wheels) {
     }
     add(group, trackGeo(s.tw, runH, s.tl), trackMat(), sd * s.tx, yTop, 0, 0, 0, 0, true);
     add(group, trackGeo(s.tw, runH, s.tl), trackMat(), sd * s.tx, yBot, 0, 0, 0, 0, true);
-    // 前后端板（近似绕过诱导轮的弧段，静态贴图）→ 合并 1 mesh
+    // 前后端墙（静态贴图）→ 合并 1 mesh
     add(group, mergeParts([
-      { g: BOX(s.tw * 0.26, pH, 0.12), x: sd * px, y: (yTop + yBot) * 0.5, z: s.tl * 0.5 - 0.06 },
-      { g: BOX(s.tw * 0.26, pH, 0.12), x: sd * px, y: (yTop + yBot) * 0.5, z: -(s.tl * 0.5 - 0.06) },
+      { g: BOX(s.tw, pH, 0.12), x: sd * s.tx, y: (yTop + yBot) * 0.5, z: s.tl * 0.5 - 0.06 },
+      { g: BOX(s.tw, pH, 0.12), x: sd * s.tx, y: (yTop + yBot) * 0.5, z: -(s.tl * 0.5 - 0.06) },
     ]), trackMat(), 0, 0, 0, 0, 0, 0, true);
     const wx = sd * s.tx;                      // r71 轮子内收：外缘缩进履带外缘之内
     const wy = s.wr + 0.12;
@@ -493,10 +496,12 @@ function buildBalanced(group, s, mats, hi, fancy) {
       const m = new THREE.MeshStandardMaterial({ map: t, roughness: 0.92, metalness: 0.22 });
       add(group, trackGeo(s.tw, runH, s.tl, sd < 0), m, sd * s.tx, yTop, 0, 0, 0, 0, true);
       add(group, trackGeo(s.tw, runH, s.tl, sd < 0), m, sd * s.tx, yBot, 0, 0, 0, 0, true);
-      add(group, mergeParts([
-        { g: BOX(s.tw * 0.26, yTop - yBot + 0.1, 0.12), x: sd * (s.tx + s.tw * 0.37), y: (yTop + yBot) * 0.5, z: s.tl * 0.5 - 0.06 },
-        { g: BOX(s.tw * 0.26, yTop - yBot + 0.1, 0.12), x: sd * (s.tx + s.tw * 0.37), y: (yTop + yBot) * 0.5, z: -(s.tl * 0.5 - 0.06) },
-      ]), trackMat(), 0, 0, 0, 0, 0, 0, true);
+    // r72 端板改占满履带宽度的整面端墙（正面看是完整履带端面，
+    // 侧面仍是 0.12 薄边不破坏开口），高上下各搭 0.025 藏进条带。
+    add(group, mergeParts([
+      { g: BOX(s.tw, yTop - yBot + 0.05, 0.12), x: sd * s.tx, y: (yTop + yBot) * 0.5, z: s.tl * 0.5 - 0.06 },
+      { g: BOX(s.tw, yTop - yBot + 0.05, 0.12), x: sd * s.tx, y: (yTop + yBot) * 0.5, z: -(s.tl * 0.5 - 0.06) },
+    ]), trackMat(), 0, 0, 0, 0, 0, 0, true);
     }
     tracks = { L: texL, R: texR, perMeter };
 
