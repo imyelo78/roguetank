@@ -142,6 +142,7 @@ function loop(now) {
   fancy.odometer += 3.2 * dt;
   legacy.update(dt);
   fancy.update(dt);
+  lowEnemy.odometer += 2.4 * dt;         // r74：低模敌人履带也滚（合批逐实例相位）
   lowEnemy.update(dt);
   updateBatches();                       // r73：低模敌人走合批，每帧刷实例
   if (Math.floor(t * 0.8) !== Math.floor((t - dt) * 0.8)) { legacy.recoil(); fancy.recoil(); }

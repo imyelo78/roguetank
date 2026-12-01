@@ -415,6 +415,32 @@ function trackMat() {
   return _trackMat;
 }
 
+/**
+ * r74：合批敌人/队友的「会滚」履带材质。与 trackMat 同一张链节图，
+ * 但通过 onBeforeCompile 往顶点着色器注入逐实例相位：
+ *   vMapUv.x += aTrackU（InstancedBufferAttribute，TankBatch 每帧按车写入）
+ * 这与 fancy 路径的 tex.offset.x = φ 完全等效（mapTransform 之后加 φ
+ * ⇔ offset.x = φ），却不需要每车一份材质 —— 合批不被破坏，
+ * 趴着不动的车相位不变，不会像共享 offset 那样全场假滚。
+ * customProgramCacheKey 固定，避免 onBeforeCompile 造成的 program 缓存分裂。
+ */
+let _trackScrollMat = null;
+function trackScrollMat() {
+  if (_trackScrollMat) return _trackScrollMat;
+  const base = trackMat();
+  _trackScrollMat = base.clone();
+  _trackScrollMat.map = base.map;            // 共享同一张贴图（谁都不改 offset）
+  _trackScrollMat.userData.trackScroll = true;
+  _trackScrollMat.onBeforeCompile = (shader) => {
+    shader.vertexShader = 'attribute float aTrackU;\n' + shader.vertexShader.replace(
+      '#include <uv_vertex>',
+      '#include <uv_vertex>\n#ifdef USE_MAP\n\tvMapUv.x += aTrackU;\n#endif'
+    );
+  };
+  _trackScrollMat.customProgramCacheKey = () => 'track-scroll-r74';
+  return _trackScrollMat;
+}
+
 // ======================================================================
 // 行走机构：履带 + 负重轮（负重轮参与滚动动画）
 //
@@ -445,17 +471,22 @@ function addRunningGear(group, s, mats, hi, wheels) {
   // 与旧实心盒完全一致。
   // r73 起低模合批敌人/队友也用同一套轮廓 + 轮子（mats.wheel 单色，
   // 十字辐条只存在于玩家 fancy 路径）：
-  //   - 履带不滚动、轮子不转 —— 合批共享材质无法逐实例偏移 UV，
-  //     轮子矩阵也由批次接管；低模车小且远，无感。
+  //   - r74 起低模履带也滚动：条带用 trackScrollMat（逐实例相位注入），
+  //     合批不被破坏，每车滚各自的里程；端墙仍静态 trackMat。
+  //   - 轮子不转 —— 单色轮毂转起来没有可见特征，不值得为它逐帧改矩阵。
   //   - 每车实例数 2 → 21（上/下条 2×2 + 端墙 1 + 负重轮 12 + 诱导轮 4），
   //     draw call 不变（仍按材质各 1 批）。
   const runH = 0.09;
   const yTop = s.wr * 2 + 0.12 + runH * 0.5;   // 上条底 = 轮顶(0.64)：轮压上条
   const yBot = 0.115;                          // 下条顶 0.16，轮底 0.12 压入 0.04
   add(group, trackWallsGeo(s, yTop, yBot), trackMat(), 0, 0, 0, 0, 0, 0, true);
+  // 条带材质：低模（合批）用滚动版，legacy 高模非 fancy 档保持静态
+  // （普通 Mesh 上跑实例属性路径没必要，也有渲染歧义）；左右条带
+  // 镜像几何与 fancy 路径同款（左盒 nx 面镜像 u，保证左外侧面同向滚）。
+  const stripMat = hi ? trackMat() : trackScrollMat();
   for (const sd of [-1, 1]) {
-    add(group, trackGeo(s.tw, runH, s.tl), trackMat(), sd * s.tx, yTop, 0, 0, 0, 0, true);
-    add(group, trackGeo(s.tw, runH, s.tl), trackMat(), sd * s.tx, yBot, 0, 0, 0, 0, true);
+    add(group, trackGeo(s.tw, runH, s.tl, sd < 0), stripMat, sd * s.tx, yTop, 0, 0, 0, 0, true);
+    add(group, trackGeo(s.tw, runH, s.tl, sd < 0), stripMat, sd * s.tx, yBot, 0, 0, 0, 0, true);
     const wx = sd * s.tx;                      // 轮子内收：外缘缩进履带外缘之内
     const wy = s.wr + 0.12;
     const z0 = -s.tl * 0.5 + 0.44;
@@ -541,6 +572,10 @@ function buildBalanced(group, s, mats, hi, fancy) {
     wheelBatch = { mesh: wheelMesh, specs, baseR: s.wr };
   } else {
     addRunningGear(group, s, mats, hi, wheels);
+    // r74：非 fancy 档的履带相位照常推进 —— 合批车由 TankBatch 把相位
+    // 写进实例属性（滚动），legacy 静态车推了也没人读（无害）。
+    // perMeter 与 fancy 相同密度：贴图 repeat 3 × 每张 4 节 = 12 节/全长。
+    tracks = { perMeter: 3 / s.tl, batch: true };
   }
 
   // r50：斜首上装甲整块删除（原因见下面旧路径的注释）。
@@ -669,7 +704,10 @@ function buildStandard(group, s, mats, hi) {
   // 低模的塔更矮：中心 (-0.28, 0.4, -0.16)、高 0.18 → 顶面 0.49，舱盖中心 0.52。
   // 敌人现在一律 idLamp: false（r39）；这个挂点留给"将来要给低模点灯"的场合，
   // 免得又按错高度埋进塔里。
-  return { turret, muzzle, wheels, wheelRadius: s.wr, lampSeat: { x: -0.28, y: 0.52, z: -0.16 } };
+  // r74：交回履带相位参数 —— 合批车每帧推进相位，TankBatch 写进实例属性，
+  // 低模敌人的履带也滚各自的里程（与 fancy 的贴图 offset 同密度同限幅）。
+  return { turret, muzzle, wheels, wheelRadius: s.wr, lampSeat: { x: -0.28, y: 0.52, z: -0.16 },
+    tracks: { perMeter: 3 / s.tl, batch: true } };
 }
 
 // 只有一款车：豹式。
@@ -969,10 +1007,12 @@ export class Tank {
       if (this._tracks) {
         const dU = Math.max(-MAX_UV * dt, Math.min(MAX_UV * dt, dOdo * this._tracks.perMeter));
         this._trackPhase = ((this._trackPhase || 0) + dU) % 1;
-        // 两侧统一 +φ：trackGeo 已把左右外侧面/顶面的 u 都对齐到 −Z、底面 +Z，
-        // 同一个 +φ 让侧/顶面前滚、底面后拖（r68 修正，原先 R 用 −φ 是错的）
-        this._tracks.L.offset.x = this._trackPhase;
-        this._tracks.R.offset.x = this._trackPhase;
+        // fancy：两侧统一 +φ 的贴图 offset（r68 修正）；r74 合批车走
+        // batch 分支 —— 相位由 TankBatch 写进实例属性，材质本体不动
+        if (this._tracks.L) {
+          this._tracks.L.offset.x = this._trackPhase;
+          this._tracks.R.offset.x = this._trackPhase;
+        }
       }
     }
   }

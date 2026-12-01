@@ -30,6 +30,10 @@ class PartBatch {
     this.geo = geo;
     this.mat = mat;
     this.cast = cast;
+    // r74：滚动履带批（材质 userData.trackScroll 标记）——每实例一份
+    // UV 相位，让同一批里每辆车的履带滚各自的里程（逐车相位注入 shader，
+    // 材质本体共享不动 → 合批不被破坏）
+    this.scroll = !!mat.userData.trackScroll;
     this.mesh = null;
     this.cap = 0;
     this.n = 0;
@@ -56,6 +60,12 @@ class PartBatch {
     m.updateMatrix();
     m.count = 0;
     m.visible = false;
+    if (this.scroll) {
+      // 相位缓冲与实例矩阵同步扩容；几何体来自共享缓存但只有滚动条带批
+      // 会声明/使用 aTrackU（其余材质的 program 不含这个 attribute，
+      // 就算共享同一几何也读不到它），重建批时整块换新缓冲。
+      this.geo.setAttribute('aTrackU', new THREE.InstancedBufferAttribute(new Float32Array(cap), 1));
+    }
     this.scene.add(m);
     this.mesh = m;
     this.cap = cap;
@@ -70,7 +80,10 @@ class PartBatch {
     const m = this.mesh;
     m.count = this.n;
     m.visible = this.n > 0;
-    if (this.n > 0) m.instanceMatrix.needsUpdate = true;
+    if (this.n > 0) {
+      m.instanceMatrix.needsUpdate = true;
+      if (this.scroll) m.geometry.attributes.aTrackU.needsUpdate = true;
+    }
   }
 }
 
@@ -163,6 +176,8 @@ export class TankBatch {
       for (let i = 0; i < refs.length; i++) {
         const r = refs[i];
         out.multiplyMatrices(r.turretPart ? wt : wc, r.local);
+        // r74：滚动履带批按车写相位（车不动时相位不变，履带不会假滚）
+        if (r.pb.scroll) r.pb.geo.attributes.aTrackU.setX(r.pb.n, t._trackPhase || 0);
         r.pb.mesh.setMatrixAt(r.pb.n++, out);
       }
     }
