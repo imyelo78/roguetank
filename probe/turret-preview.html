@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<style>
+  html,body{margin:0;background:#1a2027;overflow:hidden}
+  #hud{position:fixed;top:10px;left:12px;color:#cfd8e3;font:13px/1.6 Consolas,monospace;z-index:2}
+  #hud b{color:#fff}
+  .tag{position:fixed;bottom:14px;color:#9fb0c0;font:12px Consolas,monospace;z-index:2}
+</style>
+</head>
+<body>
+<div id="hud">炮塔加宽预览：正面/反面/左右四个面加宽，四个角面收窄成斜角<br>
+<b>左=现行</b>　<b style="color:#8fd08f">中=温和(宽面外推10%)</b>　<b style="color:#e8c96f">右=加大(宽面外推25%)</b></div>
+<div class="tag">拖动无响应属正常（无头截图页）——机位已固定为游戏 40° 俯角</div>
+<script type="module">
+import * as THREE from '../vendor/three.module.js';
+
+// ---------- 渲染基建（与游戏相近的光照/背景） ----------
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x1a2027);
+const camera = new THREE.PerspectiveCamera(52, innerWidth / innerHeight, 0.1, 200);
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(innerWidth, innerHeight);
+renderer.setPixelRatio(devicePixelRatio);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+document.body.appendChild(renderer.domElement);
+
+scene.add(new THREE.HemisphereLight(0x9db4cc, 0x3a3f35, 0.4));
+const sun = new THREE.DirectionalLight(0xfff2dc, 2.8);
+sun.position.set(-5, 10, 7);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+Object.assign(sun.shadow.camera, { left: -8, right: 8, top: 8, bottom: -8 });
+scene.add(sun);
+
+const ground = new THREE.Mesh(
+  new THREE.PlaneGeometry(60, 60),
+  new THREE.MeshStandardMaterial({ color: 0x3d5238, roughness: 1 })
+);
+ground.rotation.x = -Math.PI / 2;
+ground.receiveShadow = true;
+scene.add(ground);
+
+// ---------- 几何：现行八棱柱 vs 宽面八棱柱 ----------
+// 现行：CylinderGeometry 8 段，8 个面等宽（每面弦长 2r·sin22.5°）
+const oldGeo = new THREE.CylinderGeometry(0.58, 0.58, 0.8, 8, 1).rotateY(Math.PI / 8);
+
+// 新：12 顶点轮廓 —— 正/反/左/右四个宽面外推（宽面顶点半径 r1），
+// 四个角部顶点内收（半径 r2 < r1）形成浅斜切角。宽面 apothem = r1·cosA，
+// 角部 ≈ r2，宽面比角部明显凸出 → 炮塔读作"切角的方箱"，正面/侧面更宽大。
+function wideOctaGeo(r, h, spreadDeg, grow, corner) {
+  const A = spreadDeg * Math.PI / 180;
+  const r1 = r * grow, r2 = r * corner;
+  const angs = [], rads = [];
+  for (let q = 0; q < 4; q++) {
+    const c = q * 90;
+    // 角部顶点（45°+90k）在两个宽面之间
+    angs.push((c + 45) * Math.PI / 180); rads.push(r2);
+    // 宽面两缘（c±A）
+    angs.push((c + A) * Math.PI / 180); rads.push(r1);
+    angs.push((c + 90 - A) * Math.PI / 180); rads.push(r1);
+  }
+  const shape = new THREE.Shape();
+  const order = angs.map((t, i) => i).sort((a, b) => angs[a] - angs[b]);
+  order.forEach((i, k) => {
+    const x = rads[i] * Math.sin(angs[i]), y = rads[i] * Math.cos(angs[i]);
+    k === 0 ? shape.moveTo(x, y) : shape.lineTo(x, y);
+  });
+  shape.closePath();
+  const g = new THREE.ExtrudeGeometry(shape, { depth: h, bevelEnabled: false });
+  g.rotateX(-Math.PI / 2);      // 立起来：挤出方向 → Y
+  g.translate(0, h / 2, 0);     // 垂直居中（与 CylinderGeometry 一致）
+  return g;
+}
+
+const mat = new THREE.MeshStandardMaterial({ color: 0x5f7a3c, roughness: 0.78, metalness: 0.18 });
+const matDark = new THREE.MeshStandardMaterial({ color: 0x2a3138, roughness: 0.9 });
+
+// 三台展示车：车体保持一致，只有炮塔主壳不同（#bare 模式只看炮塔轮廓）
+const bare = location.hash.includes('bare');
+function showcase(x, geo, label) {
+  const g = new THREE.Group();
+  if (!bare) {
+    const hull = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.9, 3.6), mat);
+    hull.position.y = 0.75;
+    hull.castShadow = true;
+    g.add(hull);
+  }
+  const turret = new THREE.Mesh(geo, mat);
+  turret.position.y = bare ? 0.4 : 0.75 + 0.45 + 0.3;   // 车体顶 + 塔座
+  turret.castShadow = true;
+  g.add(turret);
+  // 舱盖（大小相同，作尺寸参照物）
+  if (!bare) {
+    const cupola = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.27, 10), matDark);
+    cupola.position.set(-0.28, turret.position.y + 0.4 + 0.1, -0.16);
+    cupola.castShadow = true;
+    g.add(cupola);
+  }
+  g.position.x = x;
+  g.rotation.y = bare ? 0 : 0.85;          // 斜侧朝向，正/侧面都看得见
+  scene.add(g);
+  // DOM 标签
+  const el = document.createElement('div');
+  el.className = 'tag';
+  el.style.left = `calc(50% + ${(x - 1.2) * 90}px)`;
+  el.style.bottom = '40px';
+  el.textContent = label;
+  document.body.appendChild(el);
+}
+
+showcase(-3.6, oldGeo, '现行：8 面等宽');
+showcase(0, wideOctaGeo(0.58, 0.8, 28, 1.10, 0.80), '温和：宽面外推10%');
+showcase(3.6, wideOctaGeo(0.58, 0.8, 30, 1.25, 0.80), '加大：宽面外推25%');
+
+// ---------- 机位：游戏同款 40° 俯角，无头截图用 ----------
+// URL hash: #top 切换俯视，#bare 只看炮塔轮廓（正上机位）
+const top = location.hash.includes('top');
+if (bare) {
+  camera.position.set(0.01, 7.5, 2.4);
+  camera.lookAt(0, 0.4, 0);
+} else {
+  const elev = top ? 1.45 : 0.72;            // 俯角弧度（0.72≈41°）
+  const R = 8.4;
+  camera.position.set(Math.sin(0.35) * R * Math.cos(elev), Math.sin(elev) * R + 1.2, Math.cos(0.35) * R * Math.cos(elev));
+  camera.lookAt(0, 1.1, 0);
+}
+renderer.render(scene, camera);
+</script>
+</body>
+</html>

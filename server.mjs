@@ -96,6 +96,7 @@ const PUBLIC_FILES = new Set([
   '/favicon.ico', '/robots.txt', '/site.webmanifest',
   // 诊断/示范页（r64）：触控探针 + 坦克渲染对比，均为静态自包含页
   '/probe-touch.html', '/probe-tank-demo.html',
+  '/probe/turret-preview.html',   // r75 炮塔加宽预览（出图用，未定稿不入游戏）
 ]);
 const PUBLIC_DIRS = ['/src/', '/vendor/', '/assets/'];
 
