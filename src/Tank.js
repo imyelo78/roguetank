@@ -407,7 +407,7 @@ function trackMat() {
   if (tex) {
     const t = tex.clone();
     t.needsUpdate = true;
-    t.repeat.set(10, 1);                     // 沿履带长度铺 10 节
+    t.repeat.set(3, 1);                      // 与玩家 fancy 侧带同密度（12 节/全长）
     _trackMat = new THREE.MeshStandardMaterial({ map: t, roughness: 0.92, metalness: 0.22 });
   } else {
     _trackMat = mat(0x232a31, { roughness: 0.92, metalness: 0.22 });
@@ -466,7 +466,10 @@ function buildBalanced(group, s, mats, hi, fancy) {
     const texL = trackTexture();
     const texR = texL.clone();
     texR.needsUpdate = true;
-    const ribs = 12;                                 // 沿履带长度的链节重复数（r65 密化，流速更可读）
+    const ribs = 3;                                  // 贴图 3 次 × 每张 4 节 = 12 节/全长
+    // r70：原 ribs=12 → 48 节/3.45m = 每节 7cm ≈ 屏幕 5px，滚动等于噪声，
+    // 这才是"履带看不出在动"的主因（不只是速度）。12 节/全长 → 每节 0.29m
+    // ≈ 屏幕 20px，链节形状和位移都读得出来。
     const perMeter = ribs / s.tl;                    // 每米滚过的链节数
     texL.repeat.set(ribs, 1);
     texR.repeat.set(ribs, 1);
@@ -913,7 +916,10 @@ export class Tank {
     if (dOdo !== 0) {
       this._lastOdo = this.odometer;
       const MAX_SPIN = 12;                       // rad/s
-      const MAX_UV = 4;                          // 履带 texture repeat / 秒
+      // r70：按"每帧位移 ≤1/3 节"反算 —— 12 节/全长、perMeter=3/3.45，
+      // 2.5 repeat/s = 10 节/秒 = 30fps 下 0.33 节/帧、60fps 下 0.17 节/帧，
+      // 位移连续可读、不撞采样极限；原 4 repeat/s = 48 节/秒在手机上就是频闪。
+      const MAX_UV = 2.5;                        // 履带 texture repeat / 秒
       const dA = Math.max(-MAX_SPIN * dt, Math.min(MAX_SPIN * dt, dOdo / this.wheelRadius));
       this.wheelSpin += dA;
       if (this.wheels.length) {
