@@ -204,6 +204,106 @@ function plateTexture(hex, o = {}) {
 }
 
 /**
+ * 灰度风化贴图（r75）：敌人的"装甲细节"。与 plateTexture 同一套绘制语言
+ * （焊缝/铆钉/划痕/泥污/油渍垂痕），但只画明度不画颜色 —— 材质的 color
+ * 会与贴图相乘染色，17 种敌配共用这**一张**贴图（256² RGBA+ mip ≈ 0.33MB），
+ * draw call 不变（材质仍按颜色各一份、各一批）。
+ * 与玩家全彩装甲贴图的区别：不印车号、风化更重（杂兵旧、破、脏，
+ * 衬托玩家车是"精装"）。Node 测试环境（无 document）回退 null。
+ */
+let _grayWx = null;
+function grayWeatherTexture() {
+  if (typeof document === 'undefined') return null;
+  if (_grayWx) return _grayWx;
+
+  const S = 256;
+  const cv = document.createElement('canvas');
+  cv.width = cv.height = S;
+  const c = cv.getContext('2d');
+  const R = mulberry32(0x9e17);
+
+  // 底色取 ~0.79 灰：染色后整体比纯色暗一档，正好是"旧车漆"的观感
+  c.fillStyle = '#c9c9c9';
+  c.fillRect(0, 0, S, S);
+
+  // 泥污：比玩家版更密更重（杂兵不洗车）
+  for (let i = 0; i < 70; i++) {
+    const nearEdge = R() < 0.72;
+    const x = nearEdge ? R() * S : S * 0.2 + R() * S * 0.6;
+    const y = nearEdge ? (R() < 0.5 ? S - R() * 70 : R() * 46) : R() * S;
+    c.fillStyle = `rgba(0,0,0,${0.08 + R() * 0.14})`;
+    c.beginPath();
+    c.ellipse(x, y, 7 + R() * 24, 4 + R() * 14, R() * Math.PI, 0, Math.PI * 2);
+    c.fill();
+  }
+  // 油渍垂痕
+  for (let i = 0; i < 6; i++) {
+    const x = R() * S;
+    const len = 30 + R() * 90;
+    const grd = c.createLinearGradient(0, 0, 0, len);
+    grd.addColorStop(0, 'rgba(0,0,0,0.4)');
+    grd.addColorStop(1, 'rgba(0,0,0,0)');
+    c.fillStyle = grd;
+    c.fillRect(x, 0, 2 + R() * 4, len);
+  }
+  // 划痕：磨出来的高光
+  c.lineCap = 'round';
+  for (let i = 0; i < 34; i++) {
+    const x0 = R() * S, y0 = R() * S, a = R() * Math.PI, l = 6 + R() * 36;
+    c.strokeStyle = `rgba(255,255,255,${0.07 + R() * 0.13})`;
+    c.lineWidth = 0.8 + R() * 1.2;
+    c.beginPath();
+    c.moveTo(x0, y0);
+    c.lineTo(x0 + Math.cos(a) * l, y0 + Math.sin(a) * l);
+    c.stroke();
+  }
+  // 焊缝：两横一纵分装甲区 + 高光边
+  c.strokeStyle = 'rgba(0,0,0,0.32)';
+  c.lineWidth = 2.5;
+  for (const y of [S * 0.36, S * 0.68]) {
+    c.beginPath(); c.moveTo(4, y); c.lineTo(S - 4, y); c.stroke();
+  }
+  c.beginPath(); c.moveTo(S * 0.62, 4); c.lineTo(S * 0.62, S - 4); c.stroke();
+  c.strokeStyle = 'rgba(255,255,255,0.1)';
+  c.lineWidth = 1;
+  for (const y of [S * 0.36 - 2, S * 0.68 - 2]) {
+    c.beginPath(); c.moveTo(4, y); c.lineTo(S - 4, y); c.stroke();
+  }
+  // 边框装甲缝 + 铆钉
+  c.strokeStyle = 'rgba(0,0,0,0.42)';
+  c.lineWidth = 4;
+  c.strokeRect(5, 5, S - 10, S - 10);
+  for (let i = 8; i < S - 6; i += 20) {
+    for (const [x, y] of [[i, 10], [i, S - 10], [10, i], [S - 10, i]]) {
+      c.fillStyle = 'rgba(0,0,0,0.42)';
+      c.beginPath(); c.arc(x, y, 2.1, 0, Math.PI * 2); c.fill();
+      c.fillStyle = 'rgba(255,255,255,0.16)';
+      c.beginPath(); c.arc(x - 0.7, y - 0.8, 0.9, 0, Math.PI * 2); c.fill();
+    }
+  }
+
+  _grayWx = new THREE.CanvasTexture(cv);
+  _grayWx.colorSpace = THREE.SRGBColorSpace;
+  _grayWx.anisotropy = 4;
+  return _grayWx;
+}
+
+/**
+ * 染色风化材质（r75）：共享灰度贴图 × 阵营颜色。按颜色缓存 —— 同色敌配
+ * 共享一份材质实例，合批按材质分组不受影响；draw call 与纯色时代持平。
+ */
+const tintCache = new Map();
+function tintedMat(hex, tex) {
+  const key = `${hex}`;
+  let m = tintCache.get(key);
+  if (!m) {
+    m = new THREE.MeshStandardMaterial({ color: hex, map: tex, roughness: 0.78, metalness: 0.18 });
+    tintCache.set(key, m);
+  }
+  return m;
+}
+
+/**
  * 履带盒：BoxGeometry 但顶/底面 UV 交换（py/ny 的 U 轴本来沿车宽，链节会
  * 横着挤在 0.5 宽的顶面上、沿车长被拉直——40° 俯角的主视角看顶面纹丝不动）。
  * 交换后链节沿车长走：顶面滚动 = 履带上环前移，底面 = 下环后移，与真实履带
@@ -324,10 +424,14 @@ const SIZE = {
   hunter: PANTHER,
 };
 
-function makeMats({ body, accent, metal }) {
+function makeMats({ body, accent, metal }, weathered = false) {
+  // r75：weathered=true 时 body/accent 挂共享灰度风化贴图（按色染色）。
+  // metal/wheel/glass 保持原样 —— 轮毂单色是用户定稿（r73），
+  // 炮管金属件挂泥污贴图反而假。
+  const wx = weathered ? grayWeatherTexture() : null;
   return {
-    body: mat(body),
-    accent: mat(accent),
+    body: wx ? tintedMat(body, wx) : mat(body),
+    accent: wx ? tintedMat(accent, wx) : mat(accent),
     metal: mat(metal),
     dark: mat(0x181c20, { roughness: 0.94, metalness: 0.1 }),
     wheel: mat(0x252b31, { roughness: 0.86, metalness: 0.3 }),
@@ -801,7 +905,11 @@ export class Tank {
       lamp: opts.lamp,
     });
     this.skin = skin;
-    const mats = makeMats({ body: skin.body, accent: skin.accent, metal: skin.metal });
+    // r75：非 fancy 档（敌人/队友/显式 fancy:false 的 legacy）挂灰度风化
+    // 贴图 —— 全场共 1 张 256² 灰度图按色染色，下载 +0 / draw call +0 /
+    // 显存 +0.33MB。fancy 判定与下方保持同一套规则。
+    const weathered = opts.detail === 'low' || opts.fancy === false;
+    const mats = makeMats({ body: skin.body, accent: skin.accent, metal: skin.metal }, weathered);
 
     this.group = new THREE.Group();
     this.group.position.set(opts.x ?? 0, 0, opts.z ?? 0);
