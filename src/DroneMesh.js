@@ -54,33 +54,12 @@ function mergeParts(entries) {
 const BOX = (w, h, d) => new THREE.BoxGeometry(w, h, d);
 const CYL = (rt, rb, h, seg = 8) => new THREE.CylinderGeometry(rt, rb, h, seg);
 
-/** 四条斜臂 + 中部机身 + 桨座 */
-const ARM_PARTS = [
-  [BOX(0.46, 0.14, 0.46), 0, 0, 0],                    // 机身
-  [BOX(0.3, 0.1, 0.36), 0, 0.12, 0],                   // 上舱盖（略小，叠出层次）
-  [BOX(0.07, 0.05, 0.5), 0.15, 0, 0.15, Math.PI / 4],  // 四条 45° 斜臂
-  [BOX(0.07, 0.05, 0.5), -0.15, 0, 0.15, -Math.PI / 4],
-  [BOX(0.07, 0.05, 0.5), 0.15, 0, -0.15, -Math.PI / 4],
-  [BOX(0.07, 0.05, 0.5), -0.15, 0, -0.15, Math.PI / 4],
-  [CYL(0.045, 0.045, 0.07), 0.26, 0.05, 0.26],         // 桨座 ×4
-  [CYL(0.045, 0.045, 0.07), -0.26, 0.05, 0.26],
-  [CYL(0.045, 0.045, 0.07), 0.26, 0.05, -0.26],
-  [CYL(0.045, 0.045, 0.07), -0.26, 0.05, -0.26],
-];
-
-/** 自爆型整机：机身 + 腹部挂弹（锥形装药朝下） */
-const BOMBER_BODY = mergeParts(ARM_PARTS.concat([
-  [CYL(0.09, 0.09, 0.22), 0, -0.16, 0],
-  [CYL(0.001, 0.09, 0.12), 0, -0.32, 0],   // 锥尖朝下
-]));
-
-/** 导弹型整机：机身 + 两侧发射管（管口朝前） */
-const MISSILE_BODY = mergeParts(ARM_PARTS.concat([
-  [new THREE.CylinderGeometry(0.05, 0.05, 0.4, 8).rotateX(Math.PI / 2), 0.18, -0.08, 0],
-  [new THREE.CylinderGeometry(0.05, 0.05, 0.4, 8).rotateX(Math.PI / 2), -0.18, -0.08, 0],
-  [new THREE.CylinderGeometry(0.045, 0.045, 0.06, 8).rotateX(Math.PI / 2), 0.18, -0.08, 0.22],
-  [new THREE.CylinderGeometry(0.045, 0.045, 0.06, 8).rotateX(Math.PI / 2), -0.18, -0.08, 0.22],
-]));
+/** 十字星形机体：两块正交平板叠成四芒星 + 中心圆舱（两种无人机共用，桨盘架星角） */
+const BODY = mergeParts([
+  [BOX(0.8, 0.06, 0.18), 0, 0, 0],          // 星臂·横
+  [BOX(0.18, 0.045, 0.8), 0, 0, 0],         // 星臂·纵（略薄，避免与横臂共面闪烁）
+  [CYL(0.14, 0.17, 0.15), 0, 0.03, 0],      // 中心舱（略鼓，盖住交叠处）
+]);
 
 /** 桨叶：十字双叶 + 桨毂（绕自身 Y 转） */
 const ROTOR = mergeParts([
@@ -97,10 +76,10 @@ const bodyMat = (c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.8
 const ROTOR_MAT = new THREE.MeshStandardMaterial({ color: 0x2a2330, roughness: 0.9 });
 const LAMP_MAT = new THREE.MeshBasicMaterial({ color: 0xff3b26 });
 
-// 桨位（与斜臂臂尖对齐）
+// 桨位（与四个星角对齐）
 const ROTOR_LOCAL = [
-  [0.26, 0.09, 0.26], [-0.26, 0.09, 0.26],
-  [0.26, 0.09, -0.26], [-0.26, 0.09, -0.26],
+  [0.37, 0.09, 0], [-0.37, 0.09, 0],
+  [0, 0.09, 0.37], [0, 0.09, -0.37],
 ];
 const ROTOR_CAP = 256;    // 4 桨/架 → 最多 64 架
 const BODY_CAP = 64;
@@ -118,9 +97,9 @@ class DroneBatch {
       scene.add(im);
       return im;
     };
-    // 机身按 variant 分两个批（几何不同、颜色不同）
-    this.bomber = mk(BOMBER_BODY, bodyMat(0x9c3f6e), BODY_CAP);
-    this.missile = mk(MISSILE_BODY, bodyMat(0x7c3058), BODY_CAP);
+    // 机身按 variant 分两个批（几何同一套 BODY，颜色区分身份）
+    this.bomber = mk(BODY, bodyMat(0x9c3f6e), BODY_CAP);
+    this.missile = mk(BODY, bodyMat(0x7c3058), BODY_CAP);
     this.rotors = mk(ROTOR, ROTOR_MAT, ROTOR_CAP);
     this.lamp = mk(LAMP_GEO, LAMP_MAT, BODY_CAP);
 
@@ -164,7 +143,7 @@ class DroneBatch {
       // 自爆灯：约 2.4Hz 闪烁（导弹型不挂灯，靠发射管认）
       if (d.variant === 'bomber') {
         const blink = Math.sin(performance.now() * 0.015 + info.phase) > 0 ? 1 : 0.05;
-        this._p.set(0, 0.24, 0);
+        this._p.set(0, 0.16, 0);
         this._s.set(blink, blink, blink);
         this._m2.compose(this._p, this._qRotor.identity(), this._s);
         this._m2.premultiply(this._m);

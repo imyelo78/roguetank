@@ -840,19 +840,31 @@ function buildStandard(group, s, mats, hi, fancy, type) {
       add(group, BOX(0.14, 0.95, 0.14), mats.metal, sx, 0.32, hoeZ, 0.55, 0, 0, true);
     }
   } else if (type === 'boss_carrier') {
-    // 巢母：宽甲板（放无人机要场地）+ 炮塔后两根上仰发射轨
-    // + 顶面蜂巢舱口（2×3 起降口阵列）。
-    const halfW = s.hw + 0.28;
-    for (const sx of [halfW, -halfW]) {
-      add(group, BOX(0.56, s.hh * 0.55, s.hl * 0.85), mats.accent, sx, s.hy, 0, 0, 0, 0, true);
+    // 巢母：一整块宽飞行甲板（与车体顶齐平、两侧外飘）+ 尾部两根上仰
+    // 无人机发射轨（轨上三节导向垫，读得出"起飞跑道"）+ 甲板蜂巢起降口 2×3。
+    // 以前两侧那两块"机库浮箱"读不出用途，全部换成甲板语言。
+    const deckY = s.hy + s.hh * 0.5;                       // 甲板面 = 车体顶
+    add(group, BOX(s.hw * 2 + 0.7, s.hh * 0.5, s.hl * 0.92), mats.accent,
+      0, s.hy + s.hh * 0.25, 0, 0, 0, 0, true);
+    // 发射轨：长轨条沿纵向，尾部上仰 24°，中部发射基座垫高让低头端
+    // 不插进甲板，轨顶铺三节导向垫
+    const RAIL = geo('box:0.18:0.08:1.5', () => new THREE.BoxGeometry(0.18, 0.08, 1.5));
+    const PAD = geo('box:0.24:0.04:0.14', () => new THREE.BoxGeometry(0.24, 0.04, 0.14));
+    const MOUNT = geo('box:0.22:0.34:0.44', () => new THREE.BoxGeometry(0.22, 0.34, 0.44));
+    const tilt = 0.42, sinT = Math.sin(tilt), cosT = Math.cos(tilt);
+    for (const sx of [s.hw * 0.45, -s.hw * 0.45]) {
+      const y0 = deckY + 0.34, z0 = -s.hl * 0.12;
+      add(group, RAIL, mats.body, sx, y0, z0, tilt, 0, 0, true);
+      add(group, MOUNT, mats.body, sx, deckY + 0.17, z0, 0, 0, 0, true);
+      for (const d of [-0.45, 0, 0.45]) {
+        add(group, PAD, mats.dark, sx, y0 + 0.06 - d * sinT, z0 + d * cosT, tilt, 0, 0, true);
+      }
     }
-    for (const sx of [0.42, -0.42]) {
-      add(turret, BOX(0.14, 0.1, 1.3), mats.metal, sx, 0.5, -0.55, -0.35, 0, 0, true);
-    }
+    // 蜂巢起降口：甲板尾段中列 2×3（在两根发射轨之间，与前甲板错开）
     const HATCH = geo('cy:0.1:0.1:0.12:6', () => new THREE.CylinderGeometry(0.1, 0.1, 0.12, 6));
     for (const hx of [-0.24, 0, 0.24]) {
-      for (const hz of [-0.1, 0.16]) {
-        add(turret, HATCH, mats.dark, hx, 0.5, hz);
+      for (const hz of [-0.85, -0.45]) {
+        add(group, HATCH, mats.dark, hx, deckY + 0.06, hz);
       }
     }
   }

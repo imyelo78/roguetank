@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>坦克总图例 r76</title>
+<style>
+  html,body{margin:0;background:#141a21;color:#cfd8e3;font:14px/1.5 "Microsoft YaHei",sans-serif}
+  header{padding:18px 26px 6px}
+  header h1{font-size:20px;margin:0 0 4px;color:#fff}
+  header p{margin:0;color:#8fa0b0;font-size:13px}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px;padding:16px 26px 30px}
+  .card{background:#1c242e;border:1px solid #2c3844;border-radius:10px;overflow:hidden}
+  .card canvas{display:block;width:100%;height:220px}
+  .cap{padding:8px 12px 10px;border-top:1px solid #2c3844}
+  .cap b{color:#fff;font-size:15px}
+  .cap .key{color:#6f8296;font:12px Consolas,monospace;margin-left:6px}
+  .cap .note{color:#9fb0c0;font-size:12px;margin-top:2px}
+  .sec{padding:6px 26px;color:#e8c96f;font:13px Consolas,monospace;border-top:1px dashed #2c3844;margin-top:8px}
+</style>
+</head>
+<body>
+<header>
+  <h1>坦克总图例（r76 · 实际游戏建模渲染）</h1>
+  <p>每辆车都由游戏内 Tank.js / DroneMesh.js 真实代码生成，与战场上看到的完全一致。重点看：无人机与导弹无人机已是四旋翼，炮台已是永固工事，补给车已无火炮。</p>
+</header>
+<div class="grid" id="grid"></div>
+<script type="module">
+import * as THREE from '../vendor/three.module.js';
+import { Tank } from '../src/Tank.js';
+import { DroneMesh, updateDroneBatches } from '../src/DroneMesh.js';
+import { batchFor } from '../src/TankBatch.js';
+import { enemySkin } from '../src/teams.js';
+
+// ---------- 车辆清单（名称/键名/类型/半径/备注） ----------
+const SECTIONS = [
+  { title: '■ 我方', items: [
+    { name: '玩家 · 豹式', key: 'chassis:panther', radius: 1.8, note: '全向炮塔，高模',
+      mk: (s) => new Tank(s, { team:'player', chassis:'panther', detail:'high',
+        body:0x4a7d4a, accent:0x2e5530, metal:0x2c3428, hp:100 }) },
+  ]},
+  { title: '■ 常规敌军（小兵）', items: [
+    { name: '枪手', key: 'gunner', radius: 1.45, note: '标准杂兵，铁锈红',
+      mk: (s) => tank(s,'gunner') },
+    { name: '自爆冲锋', key: 'charger', radius: 1.35, note: '冲脸自爆，引信 4.6s，亮橙',
+      mk: (s) => tank(s,'charger') },
+    { name: '精英', key: 'elite', radius: 1.65, note: '高血压制 ×4，金铜',
+      mk: (s) => tank(s,'elite') },
+    { name: '重盾兵', key: 'shield', radius: 1.55, note: '正面减伤 55%，绕后速杀，暗红棕',
+      mk: (s) => tank(s,'shield') },
+    { name: '炮台 · 永固工事', key: 'turret', radius: 2.2, note: '新造型：混凝土底座+反坦克桩+长身管，全图最远射程 46m',
+      mk: (s) => tank(s,'turret') },
+    { name: '补给车 · 军用卡车', key: 'support', radius: 2.0, note: '新造型：去火炮，货棚+弹药箱，治疗光环，会逃跑，沙黄',
+      mk: (s) => tank(s,'support') },
+    { name: '无人机 · 四旋翼', key: 'drone', radius: 1.0, hover: 1.35, dist: 2.7, note: '十字星形机体：两块正交板叠出四芒星+中心圆舱，四桨盘架星角；品红+红色警示灯=自爆机',
+      mk: (s) => new DroneMesh(s, { variant:'bomber', x:0, z:0 }) },
+    { name: '导弹无人机 · 四旋翼', key: 'mdrone', radius: 1.0, hover: 1.35, dist: 2.7, note: '同一十字星造型，深紫机身无灯；巢母专属护卫，环绕母舰发射追踪弹（可拦截）',
+      mk: (s) => new DroneMesh(s, { variant:'missile', x:0, z:0 }) },
+  ]},
+  { title: '■ 固定轮换 Boss（W3~W30，3 波一个）', items: [
+    { name: '破城者', key: 'boss_breaker · W3', radius: 2.5, note: '绕·重装，3 连齐射，深绯',
+      mk: (s) => tank(s,'boss_breaker') },
+    { name: '棱镜', key: 'boss_prism · W6', radius: 2.1, note: '穿·折射，点射+环形弹幕，冷青',
+      mk: (s) => tank(s,'boss_prism') },
+    { name: '磁暴', key: 'boss_railgun · W9', radius: 2.2, note: '藏——肩部双三叠线圈+紫电芯；蓄能跟踪后射穿掩体光束，断视线免伤',
+      mk: (s) => tank(s,'boss_railgun') },
+    { name: '炙焰', key: 'boss_flamer · W12', radius: 2.0, note: '避——背部双燃料罐+宽喷嘴；锥形火焰+地面火径，横向跑出免伤',
+      mk: (s) => tank(s,'boss_flamer') },
+    { name: '重锤', key: 'boss_howell · W15', radius: 2.7, note: '贴——加长身管+大制退器+车尾驻锄；曲射覆盖全图，贴脸 14m 内是唯一盲区',
+      mk: (s) => tank(s,'boss_howell') },
+    { name: '蜂巢', key: 'boss_hive · W18', radius: 2.6, note: '分·构造，站桩召唤小坦克 ×3，品红',
+      mk: (s) => tank(s,'boss_hive') },
+    { name: '熔核', key: 'boss_crucible · W21', radius: 2.6, note: '站·熔炉，岩浆地块+全图炮击，深橙',
+      mk: (s) => tank(s,'boss_crucible') },
+    { name: '哨戒', key: 'boss_warden · W24', radius: 2.3, note: '掐·光棱，双向旋转激光，亮银',
+      mk: (s) => tank(s,'boss_warden') },
+    { name: '双生', key: 'boss_twin · W27', radius: 2.4, note: '平·双子，成对出现（图中展示一辆），血量共鸣拉平，玫紫',
+      mk: (s) => tank(s,'boss_twin') },
+    { name: '巢母', key: 'boss_carrier · W30', radius: 2.8, az: Math.PI + 0.55, el: 0.72, note: '追——宽飞行甲板+尾部两根上仰发射轨（无人机跑道）+蜂巢起降口；风筝走位放蜂群，护卫全灭→核心暴露',
+      mk: (s) => tank(s,'boss_carrier') },
+  ]},
+  { title: '■ 随机池 Boss（W33 起，含撤下的四旧 Boss）', items: [
+    { name: '幽影', key: 'boss_wraith', radius: 2.1, note: '隐身接近，暗紫',
+      mk: (s) => tank(s,'boss_wraith') },
+    { name: '疾风', key: 'boss_blitz', radius: 2.0, note: '高速冲刺，亮橙',
+      mk: (s) => tank(s,'boss_blitz') },
+    { name: '铁壁', key: 'boss_bulwark', radius: 2.6, note: '重装护盾，暖灰',
+      mk: (s) => tank(s,'boss_bulwark') },
+    { name: '终焉', key: 'boss_terminus', radius: 2.8, note: '收官型重型 Boss，玫红',
+      mk: (s) => tank(s,'boss_terminus') },
+  ]},
+];
+
+function tank(scene, type) {
+  const skin = enemySkin(type);
+  return new Tank(scene, { team:'enemy', detail:'low', idLamp:false, type,
+    ...skin, hp:100, x:0, z:0 });
+}
+
+// ---------- 网格 DOM（?only=名字 只渲染单卡，调试放大用） ----------
+const only = new URLSearchParams(location.search).get('only');
+const grid = document.getElementById('grid');
+const jobs = [];
+for (const sec of SECTIONS) {
+  if (only && !sec.items.some(it => it.key.includes(only))) continue;
+  if (!only) {
+    const h = document.createElement('div'); h.className = 'sec'; h.textContent = sec.title;
+    grid.appendChild(h);
+  }
+  const wrap = document.createElement('div');
+  wrap.style.cssText = 'display:contents';
+  grid.appendChild(wrap);
+  for (const it of sec.items) {
+    if (only && !it.key.includes(only)) continue;
+    const card = document.createElement('div'); card.className = 'card';
+    if (only) card.style.maxWidth = '860px';
+    const cv = document.createElement('canvas'); cv.width = only ? 1200 : 600; cv.height = only ? 880 : 440;
+    const cap = document.createElement('div'); cap.className = 'cap';
+    cap.innerHTML = `<b>${it.name}</b><span class="key">${it.key}</span><div class="note">${it.note}</div>`;
+    card.appendChild(cv); card.appendChild(cap);
+    wrap.appendChild(card);
+    jobs.push({ it, cv });
+  }
+}
+
+// ---------- 单渲染器逐场景出图（避免超过浏览器 WebGL 上下文上限） ----------
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(1);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+function shoot(it, cv) {
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x1a2027);
+  scene.add(new THREE.HemisphereLight(0x9db4cc, 0x3a3f35, 0.55));
+  const sun = new THREE.DirectionalLight(0xfff2dd, 1.15);
+  sun.position.set(9, 14, 6);
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(1024, 1024);
+  sun.shadow.camera.left = -9; sun.shadow.camera.right = 9;
+  sun.shadow.camera.top = 9; sun.shadow.camera.bottom = -9;
+  scene.add(sun);
+  const fill = new THREE.DirectionalLight(0x6a7a90, 0.35);
+  fill.position.set(-7, 6, -8);
+  scene.add(fill);
+
+  // 地面圆台（含接影）
+  const ground = new THREE.Mesh(
+    new THREE.CircleGeometry(it.radius * 3.1, 40),
+    new THREE.MeshStandardMaterial({ color: 0x2a323c, roughness: 0.95 }));
+  ground.rotation.x = -Math.PI / 2; ground.position.y = 0.01;
+  ground.receiveShadow = true;
+  scene.add(ground);
+
+  const obj = it.mk(scene);
+  scene.updateMatrixWorld(true);
+
+  // 相机：35° 方位角、24° 俯角，按半径取距；无人机拉近并瞄准悬停高度
+  const R = it.radius;
+  const dist = (it.dist || R * 4.4 + 2.2) * (only ? 0.62 : 1);
+  const az = it.az || 0.61, el = it.el || 0.42;
+  const cy = R * 1.6 + 1.0;
+  const lookY = it.hover !== undefined ? it.hover : R * 0.55;
+  const W = cv.width, Hh = cv.height;
+  renderer.setSize(W, Hh);
+  const camera = new THREE.PerspectiveCamera(46, W / Hh, 0.1, 200);
+  camera.position.set(Math.sin(az) * Math.cos(el) * dist, lookY + Math.sin(el) * dist,
+    Math.cos(az) * Math.cos(el) * dist);
+  camera.lookAt(0, lookY, 0);
+
+  // 敌军低模走 TankBatch 实例批、无人机走 DroneBatch——不推一帧矩阵就是隐形
+  if (obj instanceof DroneMesh) {
+    obj.update(0.05);
+    updateDroneBatches(scene, 0.05);
+  } else {
+    batchFor(scene).update();
+  }
+
+  renderer.render(scene, camera);
+  cv.getContext('2d').drawImage(renderer.domElement, 0, 0);
+  scene.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); });
+}
+
+let i = 0;
+const step = () => {
+  if (i >= jobs.length) { document.title = 'DONE'; return; }
+  const { it, cv } = jobs[i++];
+  try { shoot(it, cv); } catch (e) { cv.getContext('2d').fillText('ERR ' + e.message, 20, 30); }
+  requestAnimationFrame(step);
+};
+requestAnimationFrame(step);
+</script>
+</body>
+</html>
