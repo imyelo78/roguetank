@@ -251,17 +251,18 @@ console.log('\n[8] 车体数值只有一份来源');
 
 // ------------------------------------------------------------------
 // Boss 速度语义：tpl.speed 对小兵是倍率（gunner=1），对 Boss 是绝对速度。
-// 曾把两者乘在一起：第 5 波破城者 = 基础 10 × 7.2 = 72 m/s，
+// 曾把两者乘在一起：破城者 = 基础 10 × 7.2 = 72 m/s，
 // 玩家 15 m/s 被近 5 倍时速碾压——"多人模式的破城者跑起来像飞一样"。
+// r76：boss 节奏改成 3 波一个（W3 破城者），不再有 W5。
 {
   const w = new World({ code: 'T', seed: 1 });
   w.addPlayer({ name: '甲' });
   w.state = 'playing';
-  w.startWave(5);                       // 5 的倍数 = boss 波
+  w.startWave(3);                       // 3 的倍数 = boss 波
   for (let i = 0; i < 600; i++) w.step(1 / 30);   // 等 pending 全部落地
   const boss = w.enemies.find((e) => e.boss);
   const gunner = w.enemies.find((e) => !e.boss);
-  assert.ok(boss, '第 5 波必须刷出 Boss');
+  assert.ok(boss, '第 3 波必须刷出 Boss');
   assert.equal(boss.speed, ENEMY_TYPES.boss_breaker.speed,
     `Boss 速度必须是表内绝对值 ${ENEMY_TYPES.boss_breaker.speed}，实际 ${boss.speed}`);
   assert.ok(gunner && gunner.speed > 5 && gunner.speed < 20,
@@ -286,16 +287,17 @@ console.log('\n[8] 车体数值只有一份来源');
     for (const it of w.pending) byType[it.type] = (byType[it.type] || 0) + 1;
     return { byType, scale: w.scale };
   };
-  const r1 = spawnCount(12, 1);
-  const r4 = spawnCount(12, 4);
+  // r76：boss 波改成 3 的倍数，数量曲线的锚点换到 W11（11%3=2 普通波）
+  const r1 = spawnCount(11, 1);
+  const r4 = spawnCount(11, 4);
   const t1 = r1.byType;
   const t4 = r4.byType;
-  // r42：W12 base = 19 + 1.4×(12-7) = 26（第 8 波起增速 1.4/波）
-  assert.equal(t1.gunner, 26, `W12 单人 gunner 应 =base=26，实际 ${t1.gunner}`);
+  // r42：W11 base = round(19 + 1.4×(11-7)) = 25（第 8 波起增速 1.4/波）
+  assert.equal(t1.gunner, 25, `W11 单人 gunner 应 =base=25，实际 ${t1.gunner}`);
   assert.equal(r1.scale.countMul, 1, '1 人不应有数量缩放');
-  // 4 人：26 × 4^0.5 = 52
-  const expect4 = Math.round(26 * Math.pow(4, 0.5));
-  assert.equal(t4.gunner, expect4, `W12 四人 gunner 应 =${expect4}，实际 ${t4.gunner}`);
+  // 4 人：25 × 4^0.5 = 50
+  const expect4 = Math.round(25 * Math.pow(4, 0.5));
+  assert.equal(t4.gunner, expect4, `W11 四人 gunner 应 =${expect4}，实际 ${t4.gunner}`);
   // 净倍率必须 =2.0（指数 0.5 的结果），而不是旧 0.6 的 2.30 / 0.85 的 3.2
   const ratio = t4.gunner / t1.gunner;
   assert.ok(ratio > 1.9 && ratio < 2.1, `4 人数量倍率应 ≈2.00，实际 ${ratio.toFixed(2)}`);
@@ -305,7 +307,7 @@ console.log('\n[8] 车体数值只有一份来源');
   // 血量缩放（r42）：4 人 = 4^0.55 ≈ 2.14
   assert.ok(Math.abs(r4.scale.hpMul - Math.pow(4, 0.55)) < 1e-9,
     `4 人血量倍率应 ≈${Math.pow(4, 0.55).toFixed(2)}，实际 ${r4.scale.hpMul}`);
-  ok(`联机数量 n^0.6 落地：W12 gunner 单人 ${t1.gunner} → 4 人 ${t4.gunner}（×${ratio.toFixed(2)}，血量仍 ×√n）`);
+  ok(`联机数量 n^0.6 落地：W11 gunner 单人 ${t1.gunner} → 4 人 ${t4.gunner}（×${ratio.toFixed(2)}，血量仍 ×√n）`);
 }
 
 console.log(`\n全部通过：${pass} 项\n`);

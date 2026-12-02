@@ -33,6 +33,7 @@ import { FOG_BASE } from './core/quality.js';
 import { makeCrate } from './crate-visual.js';
 import { ZoneVisual, BeamVisual } from './zone-visual.js';
 import { HealAura } from './auras.js';
+import { DroneMesh, updateDroneBatches } from './DroneMesh.js';
 
 /** 服务端的模拟步长。预测必须按这个节奏走，不能按渲染帧（见 update） */
 const TICK_DT = 1 / TICK_RATE;
@@ -469,20 +470,31 @@ export class CoopMode {
     // 补给沙黄 / 重盾暗红 / BOSS），与单机 Enemy.js 共用同一张色板。
     // 以前这里一个字都没传 → 全体默认绿，和玩家、队友一模一样。
     const skin = enemySkin(type);
-    t = new Tank(this.scene, {
-      team: 'enemy',
-      type,
-      detail: 'low',
-      idLamp: false,
-      hp: tpl.hp === 1 ? 100 : 100,
-      speed: tpl.speed * 8.5,
-      body: skin.body,
-      accent: skin.accent,
-      metal: skin.metal,
-      x,
-      z,
-      rotY: yaw || 0,
-    });
+    if (type === 'drone' || type === 'mdrone') {
+      // r76：无人机不再走 Tank 低模（悬空的迷你坦克），改四旋翼真机。
+      // 实例批渲染，接口对齐 Tank 子集（update/setAim/dispose，血条照挂 group）。
+      t = new DroneMesh(this.scene, {
+        variant: type === 'mdrone' ? 'missile' : 'bomber',
+        hp: 100,
+        x, z,
+        rotY: yaw || 0,
+      });
+    } else {
+      t = new Tank(this.scene, {
+        team: 'enemy',
+        type,
+        detail: 'low',
+        idLamp: false,
+        hp: tpl.hp === 1 ? 100 : 100,
+        speed: tpl.speed * 8.5,
+        body: skin.body,
+        accent: skin.accent,
+        metal: skin.metal,
+        x,
+        z,
+        rotY: yaw || 0,
+      });
+    }
     const scale = tpl.scale || 1;
     t.group.scale.setScalar(scale);
     // 小地图按类型上色（boss 前缀会被识别成红色大点）
@@ -864,6 +876,7 @@ export class CoopMode {
       t.update(dt);
     }
     for (const [, t] of this.enemies) t.update(dt);
+    updateDroneBatches(this.scene, dt);
     for (const [, c] of this.crates) c.update(dt);
 
     // 射击冷却（只用于 HUD 进度条）
@@ -1127,6 +1140,7 @@ export class CoopMode {
     // 所以画光束不需要改协议。
     const beams = this._beamList;
     beams.length = 0;
+    const nowS = performance.now() / 1000;   // r76：磁暴光束/炙焰喷火的到期时钟
     for (const e of s.enemies) {
       alive.add(e.id);
       const etype = typeOfCode(e.typeCode);
@@ -1139,6 +1153,22 @@ export class CoopMode {
         const len = BOSS_SKILLS.laser.len;
         beams.push({ x: e.x, z: e.z, yaw: e.turretYaw, len });
         beams.push({ x: e.x, z: e.z, yaw: e.turretYaw + Math.PI, len });
+      }
+      // ---- r76：新 boss 的持续表现（方向都读快照 turretYaw，与服务端判定同源）----
+      if (etype === 'boss_railgun' && this._railBeams?.get(e.id) > nowS) {
+        // 磁暴灼烧光束：bossRail 事件登记的到期时间内，走 BeamVisual（单束）
+        beams.push({ x: e.x, z: e.z, yaw: e.turretYaw, len: BOSS_SKILLS.railgun.len });
+      }
+      if (etype === 'boss_flamer' && this._flamers?.get(e.id) > nowS) {
+        // 炙焰锥面火粒子：方向已冻结（服务端起手预警结束时锁死），
+        // 每帧在锥内随机撒一小簇橙红，节流 70ms 防粒子暴量。
+        if (nowS - (this._flameFxT || 0) > 0.07) {
+          this._flameFxT = nowS;
+          const FK = BOSS_SKILLS.flame;
+          const d = 2.5 + Math.random() * (FK.range - 2.5);
+          const a = e.turretYaw + (Math.random() * 2 - 1) * FK.cone;
+          this.effects.explosion(new THREE.Vector3(e.x + Math.sin(a) * d, 0.9, e.z + Math.cos(a) * d), 0xff7a2a, 3, 0.45);
+        }
       }
 
       // 补给车：附近有残血友军时整片亮一点，相当于"正在治疗"的持续指示。
@@ -1815,9 +1845,15 @@ export class CoopMode {
     this.game.hud.showBossBar(name, meta.bar, hp, 100, hp < 40);
   }
 
+  /** 事件里只有 id，boss 显示名从最新快照 + bosskit 反查（r76） */
+  _bossName(id) {
+    const t = (this.net?.lastSnap?.enemies || []).find((q) => q.id === id);
+    const meta = t ? BOSS_META[typeOfCode(t.typeCode)] : null;
+    return meta ? meta.name : 'BOSS';
+  }
+
   /** 服务端事件 → 表现（音效、爆炸、飘字） */
-  onEvents(list) {
-    if (!this.active) return;
+  onEvents(list) {    if (!this.active) return;
     // 暂停期间不播任何反馈：画面是冻结的，音效和爆炸却照响，
     // 只会让人以为"暂停没生效"（事件来自还在打的世界，和你的画面无关）
     if (this.paused) return;
@@ -1915,6 +1951,54 @@ export class CoopMode {
         case 'bossResonance':
           if (e.x !== undefined) this.effects.explosion(new THREE.Vector3(e.x, 1.8, e.z), 0xb388ff, 10, 0.4);
           break;
+        // ---- r76 新 boss 事件：文案与单机 Enemy.js 同款，缺的表现端补齐 ----
+        // 磁暴蓄能：紫圈收拢（单机同款），1.5 秒后灼烧光束**穿掩体**——
+        // 提示必须说清"断视线也没用，横向跑"。
+        case 'bossCharge': {
+          const t = (this.net?.lastSnap?.enemies || []).find((q) => q.id === e.id);
+          if (t) this.effects.warn(new THREE.Vector3(t.x, 0.1, t.z), 3, e.dur || 1.5, 0x9b7bff);
+          this.game.hud.showMessage(`${this._bossName(e.id)} · 蓄能`, 1.1);
+          break;
+        }
+        // 磁暴光束：方向/位置走快照 turretYaw（服务端锁定后每帧同步），
+        // 这里登记到期时间，_applySnapshot 里据此把光束塞给 BeamVisual。
+        case 'bossRail': {
+          const t = (this.net?.lastSnap?.enemies || []).find((q) => q.id === e.id);
+          if (t) this.effects.explosion(new THREE.Vector3(t.x, 2, t.z), 0x9b7bff, 18, 0.8);
+          this.game.hud.showMessage(`${this._bossName(e.id)} · 电磁射击`, 0.9);
+          if (!this._railBeams) this._railBeams = new Map();
+          this._railBeams.set(e.id, performance.now() / 1000 + (e.dur || 2.2));
+          break;
+        }
+        // 炙焰喷吐：锥面火粒子在 _applySnapshot 里按快照朝向撒（方向已冻结），
+        // 这里只登记喷火窗口 + 消息。
+        case 'bossFlameStart':
+          this.game.hud.showMessage(`${this._bossName(e.id)} · 烈焰喷吐`, 0.9);
+          if (!this._flamers) this._flamers = new Map();
+          this._flamers.set(e.id, performance.now() / 1000 + 2.3);
+          break;
+        // 重锤踩踏：脚下灰圈收拢（单机同款 0x7d8a99），1 秒后震屏冲击
+        case 'bossStomp': {
+          this.effects.warn(new THREE.Vector3(e.x, 0.1, e.z), e.r || 6.5, e.dur || 1.0, 0x7d8a99);
+          this.game.hud.showMessage(`${this._bossName(e.id)} · 踩踏`, 0.9);
+          break;
+        }
+        case 'bossBarrage':
+          this.game.hud.showMessage(`${this._bossName(e.id)} · 曲射覆盖`, 0.9);
+          break;
+        // 巢母核心暴露：护盾空了，受伤 ×1.5——给玩家一个明确的输出窗口
+        case 'bossExpose':
+          this.game.hud.showMessage(`${this._bossName(e.id)} · 核心暴露！输出窗口 6 秒`, 1.2);
+          break;
+        // 召唤类（蜂巢释放无人机 / 熔炉召唤护卫 / 巢母放飞蜂群）共用：
+        // 按 boss 类型给对应文案，敌人本体由快照自动出现。
+        case 'bossSpawn': {
+          const t = (this.net?.lastSnap?.enemies || []).find((q) => q.id === e.id);
+          const kind = t ? BOSS_META[typeOfCode(t.typeCode)]?.kind : null;
+          const act = { hive: '释放无人机', crucible: '召唤护卫', carrier: '放飞蜂群' }[kind] || '召唤援军';
+          this.game.hud.showMessage(`${this._bossName(e.id)} · ${act}`, 0.9);
+          break;
+        }
         case 'join':
           if (e.id !== this.myId) this.game.hud.showMessage(`${e.name || '队友'} 加入了战斗`, 2);
           break;

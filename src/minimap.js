@@ -1,11 +1,21 @@
 // 小地图：静态障碍烘焙到离屏画布，动态层（玩家/敌人/预警）每帧轻量重绘
 // 北向上（-Z 朝上），不做旋转，便于快速判断方位
+import { BOSS_META } from './core/bosskit.js';
+
+const num2css = (n) => `#${((n >> 16) & 255).toString(16).padStart(2, '0')}${((n >> 8) & 255).toString(16).padStart(2, '0')}${(n & 255).toString(16).padStart(2, '0')}`;
+
+/** boss 小地图点色：按 bosskit core 色生成（r76） */
+const BOSS_DOT = {};
+for (const [type, m] of Object.entries(BOSS_META)) {
+  BOSS_DOT[type] = num2css(m.core);
+}
 
 const TYPE_COLOR = {
   gunner: '#ff5b4a',
   charger: '#ff9a3c',
   elite: '#ffcf4d',
   drone: '#ff5fa0',
+  mdrone: '#ff5fa0',   // r76：巢母的导弹无人机，与自爆机同色（都是"会飞的威胁"）
   turret: '#ffa03a',
   // 补给车以前是绿的，和"我方=绿"撞色；改沙黄，和车体上的补给车配色对齐
   support: '#d8b04a',
@@ -37,6 +47,7 @@ const TERRAIN_COLOR = {
 const TYPE_SIZE = {
   elite: 3.6,
   drone: 2.2,
+  mdrone: 2.2,
   turret: 2.6,
   support: 2.6,
   shield: 2.8,
@@ -237,7 +248,15 @@ export class Minimap {
       const p = e.position;
       if (!p) continue;
       const boss = e.isBoss || (e.type && e.type.startsWith('boss_'));
-      const color = boss ? (e.type === 'boss_prism' ? '#38d8ff' : '#ff2a1a') : (TYPE_COLOR[e.type] || '#ff5b4a');
+      // r76：boss 点用各自的 bosskit core 色，不再清一色红——
+      // 远处小地图上一眼认出"紫色的是磁暴、品红的是巢母"。
+      // 表在模块加载时从 BOSS_META 生成，以后加 boss 自动跟上。
+      let color;
+      if (boss) {
+        color = BOSS_DOT[e.type] || '#ff2a1a';
+      } else {
+        color = TYPE_COLOR[e.type] || '#ff5b4a';
+      }
       const r = boss ? 5 : (TYPE_SIZE[e.type] || 2.4);
       const x = this._px(p.x);
       const z = this._px(p.z);

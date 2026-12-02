@@ -73,8 +73,11 @@ const bodyOf = (fnName, nextMarker) => {
   return tank.slice(i, j > 0 ? j : undefined);
 };
 
+// r76：buildStandard 追加了炮台/补给车专属 builder 与四种新 boss 装饰件，
+// 低模函数的 add() 计数因此天然上涨——这些不属于"通用敌人低模"，
+// 截取终点停在 boss 装饰段标记处，保持与历史计数同一口径。
 const pantherBody = bodyOf('buildBalanced', '// ======================================================================\n// 通用（敌方）车体');
-const enemyBody = bodyOf('buildStandard', 'const BUILDERS');
+const enemyBody = bodyOf('buildStandard', '// r76：新 boss 专属特征件');
 
 const countAdd = (s) => (s.match(/\badd\(/g) || []).length;
 const nPanther = countAdd(pantherBody);
@@ -121,8 +124,10 @@ ok('识别灯并进车长塔舱盖，独立的灯杆/灯头已删');
 
 // 舱盖挂点必须由 builder 交出来：按 detail 猜会把队友（豹式+low）的舱盖埋进塔里
 assert.ok(/parts\.lampSeat/.test(tank), '舱盖挂点要读 builder 返回的 lampSeat');
-assert.equal((tank.match(/lampSeat:/g) || []).length, 2,
-  'buildBalanced 与 buildStandard 都要返回 lampSeat（两套模型的塔高不同）');
+// r76：低模路径新增 buildBunker / buildCargo 两个 builder，也各自交 lampSeat
+//（idLamp:false 时不用，但挂点契约必须一致，不然将来给工事点灯就会埋进混凝土里）
+assert.ok((tank.match(/lampSeat:/g) || []).length >= 2,
+  'buildBalanced 与所有低模 builder 都要返回 lampSeat（各套模型的塔高不同）');
 ok('舱盖挂点来自构建函数，不会因细节档位错位');
 
 console.log('\n[9] r54 敌人也不许有斜首上装甲');

@@ -10,20 +10,37 @@
 //   第 n 波出谁？  它有多硬？  它的技能参数是多少？
 
 /**
- * 十个 Boss 的出场顺序。第 n 波（n 为 5 的倍数）取 BOSS_ORDER[n/5 - 1]。
- * 10 个刚好铺到第 50 波；55 波起改随机抽取 + 觉醒词条（见 pickBossForLate）。
+ * 十个 Boss 的出场顺序（r76 调整：3 波一个 Boss）。
+ * 第 n 波（n 为 3 的倍数且 n < 33）取 BOSS_ORDER[n/3 - 1]，刚好铺到第 30 波；
+ * W33 起改随机抽取（pickLateBoss，池子含被撤下轮换的四种）+ 觉醒词条。
+ *
+ * 总表（docs/坦克总表.md）定稿：破城者/棱镜保留前两席，
+ * 幽影/疾风/铁壁/终焉 撤出固定轮换进随机池，
+ * 磁暴/炙焰/重锤/巢母 四个新打法补进来，巢母顶掉终焉当 W30 收官。
  */
 export const BOSS_ORDER = [
-  'boss_breaker',   // W5   绕：重装炮台，学会横移
-  'boss_prism',     // W10  穿：环形弹幕，学会找缝
-  'boss_wraith',    // W15  盯：预警跃迁，学会锁视线
-  'boss_blitz',     // W20  等：冲刺硬直，学会憋输出
-  'boss_bulwark',   // W25  找：正面无效，学会绕后
-  'boss_hive',      // W30  分：持续召唤，学会取舍
-  'boss_crucible',  // W35  站：岩浆封地，学会找落脚
-  'boss_warden',    // W40  掐：旋转激光，学会卡节拍
-  'boss_twin',      // W45  平：双子共鸣，学会同步压血
-  'boss_terminus',  // W50  换：三阶段，前面九课重考
+  'boss_breaker',   // W3   绕：重装炮台，学会横移
+  'boss_prism',     // W6   穿：环形弹幕，学会找缝
+  'boss_railgun',   // W9   藏：穿透射线，学会断视线
+  'boss_flamer',    // W12  避：锥形火焰，学会保持距离
+  'boss_howell',    // W15  贴：曲射覆盖，学会贴脸盲区
+  'boss_hive',      // W18  分：持续召唤，学会取舍
+  'boss_crucible',  // W21  站：岩浆封地，学会找落脚
+  'boss_warden',    // W24  掐：旋转激光，学会卡节拍
+  'boss_twin',      // W27  平：双子共鸣，学会同步压血
+  'boss_carrier',   // W30  追：风筝母舰，学会边追边清
+];
+
+/**
+ * W33 起随机池：固定轮换 10 种 + 撤下轮换的 4 种。
+ * 撤下的不是删了——带着觉醒词条回锅，比固定出场更有变化。
+ */
+export const LATE_POOL = [
+  ...BOSS_ORDER,
+  'boss_wraith',    // 盯：预警跃迁
+  'boss_blitz',     // 等：冲刺硬直
+  'boss_bulwark',   // 找：正面无效
+  'boss_terminus',  // 换：三阶段
 ];
 
 /**
@@ -52,29 +69,29 @@ export const BOSS_META = {
     near: 17, far: 27, damage: 8,
     skills: ['burst', 'ring'],
   },
-  boss_wraith: {
-    name: '幽影', kind: 'wraith', verb: '盯', tag: '相位',
-    core: 0x9b7bff, bar: 'wraith',
+  boss_railgun: {
+    name: '磁暴', kind: 'railgun', verb: '藏', tag: '电磁',
+    core: 0x9b7bff, bar: 'railgun',
     speed: 9.6,
-    scale: 1.5, radius: 2.2, typeMul: 0.85,
-    near: 8, far: 16, damage: 9,
-    skills: ['burst', 'blink'],
+    scale: 1.5, radius: 2.2, typeMul: 1.1,
+    near: 10, far: 20, damage: 9,
+    skills: ['railgun'],
   },
-  boss_blitz: {
-    name: '疾风', kind: 'blitz', verb: '等', tag: '突袭',
-    core: 0xffd23a, bar: 'blitz',
+  boss_flamer: {
+    name: '炙焰', kind: 'flamer', verb: '避', tag: '喷火',
+    core: 0xffd23a, bar: 'flamer',
     speed: 11.4,
-    scale: 1.4, radius: 2.0, typeMul: 0.8,
-    near: 10, far: 18, damage: 14,
-    skills: ['dash'],
+    scale: 1.4, radius: 2.0, typeMul: 1.2,
+    near: 4, far: 60, damage: 14,
+    skills: ['flame', 'trail'],
   },
-  boss_bulwark: {
-    name: '铁壁', kind: 'bulwark', verb: '找', tag: '要塞',
-    core: 0x7d8a99, bar: 'bulwark',
+  boss_howell: {
+    name: '重锤', kind: 'howell', verb: '贴', tag: '重炮',
+    core: 0x7d8a99, bar: 'howell',
     speed: 4.5,
     scale: 1.85, radius: 2.7, typeMul: 1.15,
-    near: 9, far: 16, damage: 12,
-    skills: ['salvo', 'generators'],
+    near: 20, far: 34, damage: 12,
+    skills: ['arc', 'stomp'],
   },
   boss_hive: {
     name: '蜂巢', kind: 'hive', verb: '分', tag: '构造',
@@ -108,6 +125,40 @@ export const BOSS_META = {
     near: 15, far: 24, damage: 8,
     skills: ['burst', 'resonance'],
     twins: 2,
+  },
+  boss_carrier: {
+    name: '巢母', kind: 'carrier', verb: '追', tag: '母舰',
+    core: 0xff3b6b, bar: 'carrier',
+    speed: 8.2,
+    scale: 1.9, radius: 2.8, typeMul: 1.2,
+    // 风筝走位：near 25 就是"玩家一靠近就跑"，far 40 之内横向游走。
+    near: 25, far: 40, damage: 7,
+    skills: ['swarm', 'missileDrone'],
+  },
+  // ---- 撤出固定轮换（原 W15/W20/W25/W50），只从 W33+ 随机池出场 ----
+  boss_wraith: {
+    name: '幽影', kind: 'wraith', verb: '盯', tag: '相位',
+    core: 0x9b7bff, bar: 'wraith',
+    speed: 9.6,
+    scale: 1.5, radius: 2.2, typeMul: 0.85,
+    near: 8, far: 16, damage: 9,
+    skills: ['burst', 'blink'],
+  },
+  boss_blitz: {
+    name: '疾风', kind: 'blitz', verb: '等', tag: '突袭',
+    core: 0xffd23a, bar: 'blitz',
+    speed: 11.4,
+    scale: 1.4, radius: 2.0, typeMul: 0.8,
+    near: 10, far: 18, damage: 14,
+    skills: ['dash'],
+  },
+  boss_bulwark: {
+    name: '铁壁', kind: 'bulwark', verb: '找', tag: '要塞',
+    core: 0x7d8a99, bar: 'bulwark',
+    speed: 4.5,
+    scale: 1.85, radius: 2.7, typeMul: 1.15,
+    near: 9, far: 16, damage: 12,
+    skills: ['salvo', 'generators'],
   },
   boss_terminus: {
     name: '终焉', kind: 'terminus', verb: '换', tag: '终局',
@@ -167,6 +218,59 @@ export const BOSS_SKILLS = {
     len: 40, halfWidth: 1.35, dps: 18, tick: 0.2,
   },
 
+  // 磁暴：蓄能穿透射线。
+  // 动词是"藏"：蓄能 1.5s 内炮口一直跟踪玩家，但只要断掉视线（躲进掩体背后），
+  // 射线就只能打在"最后看到的位置"——白放。亮出来就要吃满 2.2 秒的灼烧。
+  // 射线本身无视掩体（磁暴的语义就是穿甲），所以断视线要在蓄能完成**之前**。
+  railgun: {
+    cd: 8, enragedCd: 5.5,
+    charge: 1.5,          // 蓄能时长（期间持续跟踪玩家朝向）
+    dur: 2.2,             // 射线灼烧时长（方向在蓄能结束瞬间冻结）
+    len: 42, halfWidth: 1.1, dps: 18, tick: 0.2,
+  },
+
+  // 炙焰：锥形火焰扫射 + 火径。
+  // 动词是"避"：贴脸就是死，唯一活路是横向跑出锥面。扫射从左到右，
+  // 玩家不能靠站在原地等它扫完——锥心伤害比边缘高不了多少，跑就完事了。
+  flame: {
+    cd: 5, enragedCd: 3.2,
+    warn: 0.6,            // 起手预警（喷口点火）
+    dur: 1.6,             // 扫射时长（锥面从 +cone 扫到 -cone）
+    cone: 0.5,            // 锥面半角（rad），12m 处弧宽约 12m
+    range: 12, dps: 14, tick: 0.25,
+  },
+  // 火径：炙焰移动路径上周期性留下的燃烧带，复用岩浆 zone（判定/结算同一套）。
+  trail: { cd: 9, r: 2.2, dur: 6 },
+
+  // 重锤：曲射覆盖 + 最小射程盲区。
+  // 动词是"贴"：弹幕只能覆盖 minRange 之外，唯一的安全区是它炮口底下。
+  // 贴脸不是白给——近距离还有踩踏冲击（stomp），但那有 1s 预警圈可躲。
+  arc: {
+    cd: 6.5, enragedCd: 4.5,
+    warn: 2.5, dmg: 20, r: 4.5,
+    count: 3,             // 一轮 3 发：目标 1 + 外围 2
+    minRange: 14,         // 盲区半径：目标在圈内时曲射改为打圈外随机点
+  },
+  stomp: { cd: 11, warn: 1.0, r: 6.5, dmg: 12 },
+
+  // 巢母：自杀蜂群 + 导弹无人机 + 核心暴露。
+  // 动词是"追"：本体全程风筝（near 25），玩家要一边追一边清。
+  // 蜂群是持续压力（贴脸自爆），导弹无人机是"可拦截的输出"——
+  // 它们悬停在 14m 环上发射追踪弹，弹体本身可被主炮打掉。
+  // 弱点闭环：导弹无人机全灭 → 核心暴露 6s（受伤 ×1.5）；在场时壳减伤 40%。
+  swarm: { cd: 6.5, count: 4, cap: 8 },
+  missileDrone: {
+    cd: 11, cap: 3,
+    hoverR: 14,           // 悬停环半径（绕巢母转圈）
+    fireCd: 4,            // 每架发射追踪弹的间隔
+    missile: {
+      speed: 26, turn: 2.2, dmg: 12, life: 6,
+      hitR: 1.2,          // 导弹命中玩家半径
+      downR: 1.6,         // 玩家子弹拦截半径（打掉导弹）
+    },
+  },
+  expose: { shellMul: 0.6, exposeMul: 1.5, window: 6 },
+
   // 双生：共鸣钳位。
   //
   // 方案文档里写的是"一方受伤，另一方每秒回已损失血量的 8%"，但按这个数值
@@ -199,10 +303,13 @@ export const BOSS_SKILLS = {
  */
 export const isAnchored = (e) => !!e && e.castKind === 'stun';
 
-/** 第 n 波的目标时长（秒）。血量由它反推，而不是直接给一个血数字。 */
+/** 第 n 波的目标时长（秒）。血量由它反推，而不是直接给一个血数字。
+ *  r76：Boss 改 3 波一个，锚点从 5..50 重映射到 3..30——
+ *  每个 boss 在轮换里拿到的时长和原来一一对应（W3 破城者 30s … W30 巢母 110s），
+ *  只是来得更早。30 波以后钳在最后一档。 */
 const TARGET_SECONDS = [
-  [5, 30], [10, 45], [15, 55], [20, 60], [25, 65],
-  [30, 75], [35, 80], [40, 85], [45, 95], [50, 110],
+  [3, 30], [6, 45], [9, 55], [12, 60], [15, 65],
+  [18, 75], [21, 80], [24, 85], [27, 95], [30, 110],
 ];
 
 /**
@@ -211,8 +318,8 @@ const TARGET_SECONDS = [
  * 两者相除，后期 Boss 自然越来越硬，不需要额外乘一个指数系数。
  */
 const EXPECTED_DPS = [
-  [5, 120], [10, 170], [15, 220], [20, 270], [25, 320],
-  [30, 360], [35, 400], [40, 440], [45, 480], [50, 520],
+  [3, 120], [6, 170], [9, 220], [12, 270], [15, 320],
+  [18, 360], [21, 400], [24, 440], [27, 480], [30, 520],
 ];
 
 function lerpTable(table, n) {
@@ -249,18 +356,25 @@ export function expectedDps(n) {
  */
 export const BOSS_READY = 10;
 
-/** 该波出什么 Boss；不是 Boss 波返回 null。55 波起返回 null，交由随机抽取。 */
+/** Boss 波间隔（r76：3 波一个）。固定轮换铺满 W3~W30。 */
+export const BOSS_EVERY = 3;
+/** 固定轮换结束波（之后 W33 起进随机池）。 */
+export const BOSS_FIXED_END = BOSS_EVERY * 10;   // 30
+
+/** 该波出什么 Boss；不是 Boss 波返回 null。
+ *  W3~W30 按 BOSS_ORDER 固定轮换；W33 起（仍是 3 的倍数）返回 null，
+ *  交由 pickLateBoss 随机抽取（调用方统一走 `bossTypeForWave(n) || pickLateBoss(...)`）。 */
 export function bossTypeForWave(n) {
-  if (n % 5 !== 0 || n <= 0) return null;
-  const idx = n / 5 - 1;
+  if (n % BOSS_EVERY !== 0 || n <= 0) return null;
+  if (n > BOSS_FIXED_END) return null;
+  const idx = n / BOSS_EVERY - 1;
   const ready = Math.max(1, Math.min(BOSS_ORDER.length, BOSS_READY));
   return BOSS_ORDER[idx % ready];
 }
 
-/** 55 波后的随机抽取：不与上一波重复，避免连续两波同一个 Boss。 */
+/** W33 后的随机抽取：池子含撤下轮换的四种，不与上一波重复。 */
 export function pickLateBoss(rng, previous = null) {
-  const ready = Math.max(1, Math.min(BOSS_ORDER.length, BOSS_READY));
-  const pool = BOSS_ORDER.slice(0, ready).filter((t) => t !== previous);
+  const pool = LATE_POOL.filter((t) => t !== previous);
   return pool[Math.min(pool.length - 1, Math.floor(rng() * pool.length))];
 }
 
@@ -314,11 +428,12 @@ export const AWAKEN_NUM = {
   escortMul: 1.3,    // 召唤：护卫 +30%
 };
 
-/** 55~70 波 1 个、75~90 波 2 个、95 波起 3 个。 */
+/** 词条随 Boss 战场次解锁：固定轮换 10 场（W3~W30）后 W33 起进随机池，
+ *  第一场随机就带 1 词条；之后每打满 11 场随机加一档（W66 / W99）。 */
 export function awakensForWave(n) {
-  if (n < 55) return 0;
-  if (n < 75) return 1;
-  if (n < 95) return 2;
+  if (n < 33) return 0;
+  if (n < 66) return 1;
+  if (n < 99) return 2;
   return 3;
 }
 

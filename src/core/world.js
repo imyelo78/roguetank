@@ -98,6 +98,9 @@ export const TYPE_CODE = {
   boss_breaker: 8, boss_prism: 9,
   boss_wraith: 10, boss_blitz: 11, boss_bulwark: 12, boss_hive: 13,
   boss_crucible: 14, boss_warden: 15, boss_twin: 16, boss_terminus: 17,
+  // r76：只能追加，不能插队
+  boss_railgun: 18, boss_flamer: 19, boss_howell: 20, boss_carrier: 21,
+  mdrone: 22,   // 巢母的导弹无人机：悬停、可击落、发射追踪弹
 };
 
 export const CODE_TO_TYPE = {};
@@ -111,7 +114,8 @@ export const ENEMY_TYPES = {
   charger: { hp: 0.5, speed: 1.25, radius: 1.35, damage: 12, range: 4, selfDestruct: 4.6, score: 12, scale: 0.85 },
   elite: { hp: 4, speed: 0.85, radius: 1.65, damage: 8, range: 30, fireCd: [1.5, 2.6], bulletSpeed: 48, score: 40, scale: 1.18 },
   drone: { hp: 0.3, speed: 2.2, radius: 0.9, damage: 7, range: 3.5, selfDestruct: 3.5, score: 14, scale: 0.62 },
-  turret: { hp: 2.2, speed: 0, radius: 1.3, damage: 9, range: 46, fireCd: [2.4, 3.2], bulletSpeed: 55, score: 25, scale: 0.95, static: true },
+  // 总表 r76：炮台体型 0.95 → 1.25（外观同步改为永固工事，不再是坦克）
+  turret: { hp: 2.2, speed: 0, radius: 1.3, damage: 9, range: 46, fireCd: [2.4, 3.2], bulletSpeed: 55, score: 25, scale: 1.25, static: true },
   // 补给车：治疗量必须按**百分比**，不能按固定值。
   // 原来单机是固定 +6/1.2 秒：对 60 血的枪手是 10%/秒（打不死），
   // 对 4000 血的精英是 0.15%/秒（等于没有）——同一台车在前后期完全不是一个东西。
@@ -139,6 +143,15 @@ export const ENEMY_TYPES = {
   boss_warden: { hp: 24, speed: 7.4, radius: 2.3, damage: 9, range: 38, fireCd: [1.6, 2.6], bulletSpeed: 60, score: 360, scale: 1.6, boss: true },
   boss_twin: { hp: 20, speed: 9.8, radius: 1.9, damage: 8, range: 26, fireCd: [1.4, 2.2], bulletSpeed: 62, score: 300, scale: 1.35, boss: true },
   boss_terminus: { hp: 30, speed: 8.2, radius: 2.8, damage: 14, range: 30, fireCd: [1.6, 2.6], bulletSpeed: 62, score: 500, scale: 1.9, boss: true },
+  // ---- r76 新增四种（顺序即 typeCode，必须追加在末尾）----
+  // 数值按 docs/坦克总表.md 定稿；血量仍由 bossHpFor 按波次反推，这里只给基准。
+  boss_railgun: { hp: 20, speed: 9.6, radius: 2.2, damage: 9, range: 30, fireCd: [1.3, 2.2], bulletSpeed: 64, score: 320, scale: 1.5, boss: true },
+  boss_flamer: { hp: 18, speed: 11.4, radius: 2.0, damage: 14, range: 16, fireCd: [2.0, 3.0], bulletSpeed: 60, score: 320, scale: 1.4, boss: true },
+  boss_howell: { hp: 26, speed: 4.5, radius: 2.7, damage: 12, range: 30, fireCd: [2.2, 3.4], bulletSpeed: 56, score: 340, scale: 1.85, boss: true },
+  boss_carrier: { hp: 30, speed: 8.2, radius: 2.8, damage: 7, range: 30, fireCd: [1.6, 2.6], bulletSpeed: 62, score: 500, scale: 1.9, boss: true },
+  // 导弹无人机：巢母的护卫。血量系数取 0.12（×(55+波次×14)），W30 约 57 点——
+  // 一两发就掉，"拦截"必须是轻快的小活，不是第二个血条。
+  mdrone: { hp: 0.12, speed: 5, radius: 0.8, damage: 0, range: 34, fireCd: [3.5, 4.5], bulletSpeed: 26, score: 15, scale: 0.75 },
 };
 
 /**
@@ -755,6 +768,25 @@ export class World {
       //   技能永远不触发（实测 14 秒零召唤）。Boss 本来也不靠巡逻编成。
       if (e.boss && this._updateBossSkill(e, dt, target)) continue;
 
+      // ---- 巢母的导弹无人机：悬停环绕主人（r76），不走普通移动 ----
+      // 转圈而不是定悬停：玩家打它时要带提前量。主人死了就原地悬停。
+      if (e.type === 'mdrone') {
+        const owner = this.enemies.find((o) => o.alive && o.id === e.owner);
+        if (owner) {
+          e.orbitA = (e.orbitA ?? Math.atan2(e.x - owner.x, e.z - owner.z)) + 0.45 * dt;
+          const R = BOSS_SKILLS.missileDrone.hoverR;
+          const gx = owner.x + Math.sin(e.orbitA) * R;
+          const gz = owner.z + Math.cos(e.orbitA) * R;
+          const ddx = gx - e.x;
+          const ddz = gz - e.z;
+          const d = Math.hypot(ddx, ddz) || 1;
+          const step = Math.min(d, e.speed * dt);
+          e.x += (ddx / d) * step;
+          e.z += (ddz / d) * step;
+          e.yaw = Math.atan2(ddx, ddz);
+        }
+      }
+
       // ---- 移动：远则逼近，中距压上，近则拉开（炮台不动）----
       //
       // 用户反馈："敌方坦克围过来的时候还是无法靠近，只会围绕着我的坦克转圈"。
@@ -765,7 +797,7 @@ export class World {
       // 现在除"太近要退开"之外，径向一律朝里压：侧移只用来找角度，
       // 不允许盖过收拢。同时给转向留出"对准时间"：车头没对准就降速，
       // 避免一边扭一边挪造成的原地画圈观感。
-      if (!e.static && !(passive && pat.mode === 'hold')) {
+      if (!e.static && e.type !== 'mdrone' && !(passive && pat.mode === 'hold')) {
         let mx = 0;
         let mz = 0;
         let moveMul = 1;
@@ -927,7 +959,14 @@ export class World {
           this._pushEvent({ kind: 'eshot', id: e.id });
         }
       }
-      if (!passive && e.range > 0 && e.fireCd <= 0 && dist < e.range && Math.abs(tdiff) * dist < 1.2) {
+      if (e.type === 'mdrone') {
+        // 导弹无人机（r76）：发射追踪弹，参数全在 bosskit（turn 限制转向 → 可躲）
+        if (!passive && e.fireCd <= 0 && dist < e.range) {
+          e.fireCd = BOSS_SKILLS.missileDrone.fireCd;
+          this._enemyMissile(e);
+          this._pushEvent({ kind: 'eshot', id: e.id });
+        }
+      } else if (!passive && e.range > 0 && e.fireCd <= 0 && dist < e.range && Math.abs(tdiff) * dist < 1.2) {
         e.fireCd = e.fireCdRange[0] + this.rng.combat() * (e.fireCdRange[1] - e.fireCdRange[0]);
         // 命中率：给子弹一点散布，避免"弹弹必中"变成无解消耗
         const spread = 0.06;
@@ -1036,6 +1075,84 @@ export class World {
         this._pushEvent({ kind: 'bossBlink', id: e.id, x: e.x, z: e.z });
         e.zone = null;
         this._endBossCast(e, SK.blink.cd);
+      }
+      return true;
+    }
+
+    // ---- 磁暴：蓄能 → 锁定灼烧（r76，与单机 Enemy.js 同一套状态机）----
+    // 蓄能期炮口跟踪目标；断视线就冻结在"最后看到的角度"。灼烧期射线
+    // 无视掩体（laserHits 纯几何判定），横向跑出光带才免伤。
+    if (e.castKind === 'railCharge') {
+      e.castT -= dt;
+      const d = angleDiff(Math.atan2(target.x - e.x, target.z - e.z), e.turretYaw);
+      e.turretYaw += Math.sign(d) * Math.min(Math.abs(d), 6 * dt);
+      if (this._hasLos(e, target)) e.railSeenYaw = e.turretYaw;
+      if (e.castT <= 0) {
+        e.railYaw = this._hasLos(e, target) ? e.turretYaw : (e.railSeenYaw ?? e.turretYaw);
+        e.turretYaw = e.railYaw;
+        e.castKind = 'railBeam';
+        e.castT = SK.railgun.dur;
+        e.castDur = SK.railgun.dur;
+        e.railAcc = 0;
+        this._pushEvent({ kind: 'bossRail', id: e.id, x: e.x, z: e.z, yaw: e.railYaw, dur: SK.railgun.dur });
+      }
+      return true;
+    }
+    if (e.castKind === 'railBeam') {
+      e.castT -= dt;
+      e.turretYaw = e.railYaw;
+      e.railAcc = (e.railAcc || 0) + dt;
+      if (e.railAcc >= SK.railgun.tick) {
+        const per = SK.railgun.dps * e.railAcc;
+        e.railAcc = 0;
+        for (const p of this.players) {
+          if (!p.alive || p.down) continue;
+          if (laserHits(e.x, e.z, e.railYaw, p.x, p.z)) this._damagePlayer(p, per, e.id);
+        }
+      }
+      if (e.castT <= 0) this._endBossCast(e, e.hp <= e.maxHp * 0.4 ? SK.railgun.enragedCd : SK.railgun.cd);
+      return true;
+    }
+
+    // ---- 炙焰：锥形火焰（r76）----
+    // 方向在起手预警结束时冻结（与冲刺同一条"可读"底线）。
+    if (e.castKind === 'flame') {
+      e.castT -= dt;
+      if (e.castT > SK.flame.dur) {
+        const d = angleDiff(Math.atan2(target.x - e.x, target.z - e.z), e.turretYaw);
+        e.turretYaw += Math.sign(d) * Math.min(Math.abs(d), 6 * dt);
+        if (e.castT - SK.flame.dur <= 0.05) e.flameYaw = e.turretYaw;
+      } else {
+        if (e.flameYaw === undefined) e.flameYaw = e.turretYaw;
+        e.turretYaw = e.flameYaw;
+        e.flameAcc = (e.flameAcc || 0) + dt;
+        if (e.flameAcc >= SK.flame.tick) {
+          const per = SK.flame.dps * e.flameAcc;
+          e.flameAcc = 0;
+          for (const p of this.players) {
+            if (!p.alive || p.down) continue;
+            const pd = Math.hypot(p.x - e.x, p.z - e.z);
+            if (pd >= SK.flame.range) continue;
+            let off = Math.atan2(p.x - e.x, p.z - e.z) - e.flameYaw;
+            off = Math.atan2(Math.sin(off), Math.cos(off));
+            if (Math.abs(off) < SK.flame.cone) this._damagePlayer(p, per, e.id);
+          }
+        }
+      }
+      if (e.castT <= 0) {
+        e.flameYaw = undefined;
+        this._endBossCast(e, e.hp <= e.maxHp * 0.4 ? SK.flame.enragedCd : SK.flame.cd);
+      }
+      return true;
+    }
+
+    // ---- 重锤：踩踏冲击（r76）----
+    if (e.castKind === 'stompWarn') {
+      e.castT -= dt;
+      if (e.castT <= 0) {
+        this._bossShock(e, SK.stomp.r, SK.stomp.dmg);
+        this._addZone(ZONE.SHOCK, e.x, e.z, SK.stomp.r, 0.5);
+        this._endBossCast(e, 0);
       }
       return true;
     }
@@ -1330,6 +1447,110 @@ export class World {
       return false;
     }
 
+    // ---- 炙焰：火径（持续型，r76）----
+    // 不 return：喷火起手在下面冷却区触发（与单机同一条控制流）。
+    if (kind === 'flamer') {
+      e.trailT = (e.trailT ?? SK.trail.cd * 0.6) - dt / (e.cdMul || 1);
+      if (e.trailT <= 0) {
+        e.trailT = SK.trail.cd;
+        this._addZone(ZONE.LAVA, e.x, e.z, SK.trail.r, SK.trail.dur);
+      }
+    }
+
+    // ---- 重锤：曲射覆盖 + 踩踏反击（持续型，r76）----
+    // 动词是"贴"：minRange 外弹幕锁目标（1 锁 2 封），盲区内只打圈外。
+    if (kind === 'howell') {
+      const pd = Math.hypot(target.x - e.x, target.z - e.z);
+      e.arcT = (e.arcT ?? SK.arc.cd * 0.5) - dt / (e.cdMul || 1);
+      if (e.arcT <= 0) {
+        e.arcT = e.hp <= e.maxHp * 0.4 ? SK.arc.enragedCd : SK.arc.cd;
+        const r = SK.arc.r;
+        if (pd > SK.arc.minRange) {
+          this._addZone(ZONE.BLAST, target.x, target.z, r, SK.arc.warn);
+          for (let i = 0; i < SK.arc.count - 1; i++) {
+            const a = this.rng.combat() * Math.PI * 2;
+            const d2 = 6 + this.rng.combat() * 6;
+            const bx = Math.max(-HALF + 6, Math.min(HALF - 6, target.x + Math.sin(a) * d2));
+            const bz = Math.max(-HALF + 6, Math.min(HALF - 6, target.z + Math.cos(a) * d2));
+            this._addZone(ZONE.BLAST, bx, bz, r, SK.arc.warn);
+          }
+        } else {
+          for (let i = 0; i < SK.arc.count; i++) {
+            const a = this.rng.combat() * Math.PI * 2;
+            const d2 = SK.arc.minRange + 2 + this.rng.combat() * 8;
+            const bx = Math.max(-HALF + 6, Math.min(HALF - 6, e.x + Math.sin(a) * d2));
+            const bz = Math.max(-HALF + 6, Math.min(HALF - 6, e.z + Math.cos(a) * d2));
+            this._addZone(ZONE.BLAST, bx, bz, r, SK.arc.warn);
+          }
+        }
+        this._pushEvent({ kind: 'bossBarrage', id: e.id });
+      }
+      e.stompT = (e.stompT ?? SK.stomp.cd) - dt / (e.cdMul || 1);
+      if (e.stompT <= 0 && pd < SK.stomp.r + 1) {
+        e.stompT = SK.stomp.cd;
+        e.castKind = 'stompWarn';
+        e.castT = SK.stomp.warn;
+        e.castDur = SK.stomp.warn;
+        this._pushEvent({ kind: 'bossStomp', id: e.id, x: e.x, z: e.z, r: SK.stomp.r, dur: SK.stomp.warn });
+        return true;
+      }
+      return false;
+    }
+
+    // ---- 巢母：蜂群 + 导弹无人机 + 核心暴露（持续型，r76）----
+    // 动词是"追"：本体由普通移动 AI 风筝，技能全在召唤侧。
+    if (kind === 'carrier') {
+      // 自杀蜂群：持续压力（pending 推迟 0.15s 起陆续出生，与蜂巢同款）
+      e.swarmT = (e.swarmT ?? SK.swarm.cd * 0.5) - dt / (e.cdMul || 1);
+      if (e.swarmT <= 0) {
+        e.swarmT = e.hp <= e.maxHp * 0.4 ? SK.swarm.cd * 0.7 : SK.swarm.cd;
+        let mine = 0;
+        for (const o of this.enemies) if (o.alive && o.type === 'drone' && o.owner === e.id) mine++;
+        if (mine < SK.swarm.cap) {
+          const n = Math.min(SK.swarm.count, SK.swarm.cap - mine);
+          for (let i = 0; i < n; i++) {
+            const a = this.rng.combat() * Math.PI * 2;
+            const r = 3.5 + this.rng.combat() * 3;
+            let x = e.x + Math.sin(a) * r;
+            let z = e.z + Math.cos(a) * r;
+            if (this.static.blocked(x, z, 1.2)) { x = e.x; z = e.z; }
+            this.pending.push({
+              t: 0.15 + i * 0.25,
+              type: 'drone',
+              hp: Math.round((55 + this.wave * 14) * 0.3 * this.scale.hpMul),
+              x, z, owner: e.id,
+            });
+          }
+          this._pushEvent({ kind: 'bossSpawn', id: e.id, n });
+        }
+      }
+      // 导弹无人机：可击落的护卫，每架给护盾 +4%（上限 3 架 = 12%）
+      e.mdroneT = (e.mdroneT ?? SK.missileDrone.cd * 0.4) - dt / (e.cdMul || 1);
+      if (e.mdroneT <= 0) {
+        e.mdroneT = SK.missileDrone.cd;
+        let guards = 0;
+        for (const o of this.enemies) if (o.alive && o.type === 'mdrone' && o.owner === e.id) guards++;
+        if (guards < SK.missileDrone.cap) {
+          const a = this.rng.combat() * Math.PI * 2;
+          const x = e.x + Math.sin(a) * SK.missileDrone.hoverR;
+          const z = e.z + Math.cos(a) * SK.missileDrone.hoverR;
+          this.pending.push({
+            t: 0.2,
+            type: 'mdrone',
+            hp: Math.max(20, Math.round((55 + this.wave * 14) * SK.missileDrone.hpMul * this.scale.hpMul)),
+            x, z, owner: e.id,
+          });
+          e.shieldHp = Math.min(e.maxHp * 0.12, (e.shieldHp || 0) + e.maxHp * 0.04);
+          this._pushEvent({ kind: 'bossSpawn', id: e.id, n: 1 });
+        }
+      }
+      // 核心暴露：护盾被打空 → 受伤 ×1.5（_hitEnemy 读 e.expose）
+      const exposed = (e.shieldHp || 0) <= 0;
+      if (exposed && !e.expose) this._pushEvent({ kind: 'bossExpose', id: e.id });
+      e.expose = exposed;
+      return false;
+    }
+
     // ---- 冷却 ----
     // 狂暴词条不改各技能的 cd 常量，而是让冷却"走得更快"：
     // 一处改动，所有技能自动生效，不会漏掉某个新加的 Boss。
@@ -1369,7 +1590,46 @@ export class World {
       return true;
     }
 
+    if (kind === 'railgun') {
+      // 磁暴：只在有视线时起手（看不见就攒着），射程内才有意义
+      if (this._hasLos(e, target) && Math.hypot(target.x - e.x, target.z - e.z) < 34) {
+        e.castKind = 'railCharge';
+        e.castT = SK.railgun.charge;
+        e.castDur = SK.railgun.charge;
+        e.skillT = SK.railgun.cd;
+        this._pushEvent({ kind: 'bossCharge', id: e.id, dur: SK.railgun.charge });
+        return true;
+      }
+      e.skillT = 1.0;    // 没视线：稍后再试，别空转冷却
+      return false;
+    }
+
+    if (kind === 'flamer') {
+      // 炙焰：射程内且看得见才喷火
+      if (this._hasLos(e, target) && Math.hypot(target.x - e.x, target.z - e.z) < SK.flame.range + 2) {
+        e.castKind = 'flame';
+        e.castT = SK.flame.warn + SK.flame.dur;
+        e.castDur = e.castT;
+        e.skillT = SK.flame.cd;
+        this._pushEvent({ kind: 'bossFlameStart', id: e.id });
+        return true;
+      }
+      e.skillT = 1.0;
+      return false;
+    }
+
     return false;
+  }
+
+  /** 粗视线检测：线段 8 采样点查掩体（boss 级判定够用，不用 nav 网格） */
+  _hasLos(e, target) {
+    const dx = target.x - e.x;
+    const dz = target.z - e.z;
+    for (let i = 1; i < 8; i++) {
+      const t = i / 8;
+      if (this.static.blocked(e.x + dx * t, e.z + dz * t, 0.5)) return false;
+    }
+    return true;
   }
 
   /** 在玩家周围找一个不撞建筑、且离玩家 [minD, maxD] 的落点 */
@@ -1422,14 +1682,72 @@ export class World {
 
   // ---------------- 子弹 ----------------
 
+  /**
+   * 巢母的追踪导弹（r76）：与普通敌方子弹同一条数据结构，
+   * 多带 homing/isMissile 两个标记——转向在 _updateBullets 里做，
+   * 拦截判定也在那里。参数读 bosskit，两端一致。
+   */
+  _enemyMissile(e) {
+    const M = BOSS_SKILLS.missileDrone.missile;
+    const yaw = e.turretYaw;
+    this.bullets.push({
+      x: e.x + Math.sin(yaw) * 1.2,
+      z: e.z + Math.cos(yaw) * 1.2,
+      yaw,
+      vx: Math.sin(yaw) * M.speed,
+      vz: Math.cos(yaw) * M.speed,
+      team: 1,
+      owner: e.id,
+      damage: M.dmg,
+      life: M.life,
+      homing: true,
+      isMissile: true,
+    });
+  }
+
   _updateBullets(dt) {
+    // 本 tick 是否存在追踪导弹（决定要不要跑拦截判定）
+    this._hasMissiles = this.bullets.some((b) => b.isMissile);
     for (let i = this.bullets.length - 1; i >= 0; i--) {
       const b = this.bullets[i];
+      // 追踪转向（r76）：朝最近存活玩家转，转向速率受 bosskit 的 turn 限制。
+      // 限制转向才是"可躲"的关键——完全锁定等于必中。
+      if (b.homing) {
+        let best = null;
+        let bd = Infinity;
+        for (const p of this.players) {
+          if (!p.alive || p.down) continue;
+          const d = Math.hypot(p.x - b.x, p.z - b.z);
+          if (d < bd) { bd = d; best = p; }
+        }
+        if (best) {
+          const d = angleDiff(Math.atan2(best.x - b.x, best.z - b.z), b.yaw);
+          const max = BOSS_SKILLS.missileDrone.missile.turn * dt;
+          b.yaw += Math.max(-max, Math.min(max, d));
+          const sp = Math.hypot(b.vx, b.vz) || BOSS_SKILLS.missileDrone.missile.speed;
+          b.vx = Math.sin(b.yaw) * sp;
+          b.vz = Math.cos(b.yaw) * sp;
+        }
+      }
       const px = b.x;
       const pz = b.z;
       b.x += b.vx * dt;
       b.z += b.vz * dt;
       b.life -= dt;
+
+      // 追踪导弹拦截（r76 巢母）：玩家子弹贴到导弹 → 导弹炸掉、子弹消耗。
+      // 拦截是"挡输出"，不进 kills/score。
+      if (b.team === 0 && this._hasMissiles) {
+        for (const m of this.bullets) {
+          if (m === b || !m.isMissile) continue;
+          if (Math.hypot(m.x - b.x, m.z - b.z) < BOSS_SKILLS.missileDrone.missile.downR) {
+            this._pushEvent({ kind: 'boom', x: m.x, z: m.z, r: 2 });
+            m.life = -1;      // 导弹由它自己的迭代摘除
+            b.life = -1;      // 当前弹走下面的 dead 分支
+            break;
+          }
+        }
+      }
 
       // 扫掠检测：子弹一帧能飞 2.6 米（78m/s ÷ 30Hz），
       // 只测端点会直接穿过敌人（半径才 1.45 米），必须测整条线段。
@@ -1523,8 +1841,11 @@ export class World {
     }
 
     // 觉醒"装甲"：所有伤害 ×0.75（与"正面减伤"相乘，铁壁+装甲会很硬，
-    // 但那是 55 波以后的事）
+    // 但那是随机池里的事）
     if (e.dmgMul && e.dmgMul !== 1) damage *= e.dmgMul;
+
+    // 巢母核心暴露（r76）：护卫（导弹无人机）全灭、护盾空窗期受伤 ×1.5
+    if (e.expose) damage *= BOSS_SKILLS.expose.exposeMul;
 
     // 重盾兵：正面来的伤害减半（打侧后有效）
     if (e.frontArmor) {
@@ -1655,15 +1976,15 @@ export class World {
     // 每 5 波换战区（与单机同一个函数）：必须先换碰撞表再生成敌人，
     // 否则第 6 波的兵会按第 1 波的墙来选落点，直接卡在墙里。
     const zoneChanged = this._enterZone(zoneIndexForWave(n));
-    const bossWave = n % 5 === 0;
-    const eliteWave = !bossWave && n % 5 === 3;
+    const bossWave = n % 3 === 0;   // r76：3 波一个 Boss（BOSS_EVERY）
+    const eliteWave = !bossWave && n % 3 === 1;   // r76：精英波插在 Boss 波后一格
     // 数量曲线（r42）：前 7 波不变；第 8 波起增速从 2.5/波 放缓到 1.4/波。
     // 后期波次的卡顿主要来自场上并发对象数（draw call / 实例数都随它涨），
     // 省下的数量按 5%/波 折成单体血量（封顶 +30%），总血量基本持平——
     // 打起来的节奏不变，但同屏坦克少了 20~30%。
     const base = (n <= 7
       ? 2 + n * 2 + Math.min(6, Math.floor(n / 2))
-      : Math.round(19 + (n - 7) * 1.4)) - (n % 5 === 3 ? 2 : 0);
+      : Math.round(19 + (n - 7) * 1.4)) - (n % 3 === 1 ? 2 : 0);
     const hpBoost = n <= 7 ? 1 : 1 + Math.min(0.30, (n - 7) * 0.05);
     const count = Math.round(base * this.scale.countMul);
     // hpBoost 只作用于小兵：Boss 本身就是单体，加血不影响性能只延长战斗
@@ -1869,6 +2190,7 @@ export class World {
     if (tpl.static) return null;
     if (tpl.boss) return 'boss';
     if (type === 'charger' || type === 'drone' || type === 'support') return null;
+    if (type === 'mdrone') return null;   // 巢母护卫：环绕主人，不走巡逻路线
     if (!this.patrolRoutes.length) return null;
     return this.rng.spawn() < 0.66 ? 'route' : null;
   }

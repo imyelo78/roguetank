@@ -3,6 +3,7 @@ import { createLevel, PLAYER_START, HALF } from './level.js';
 import { generateBoxes } from './core/levelgen.js';
 import { buildTerrain, presetK, TERRAIN } from './core/terrain.js';
 import { Tank } from './Tank.js';
+import { updateDroneBatches } from './DroneMesh.js';
 import { updateBatches } from './TankBatch.js';
 import { Enemy } from './Enemy.js';
 import { Bullet } from './Bullet.js';
@@ -1146,14 +1147,14 @@ export class Game {
     // 每 5 波换一个战区。必须放在生成敌人之前——新一波的落点判定
     // 用的是碰撞表，晚一步就会出现"第 6 波的兵生成在第 1 波的墙里"。
     this._enterZone(zoneForWave(n));
-    const bossWave = n % 5 === 0;
-    const eliteWave = !bossWave && n % 5 === 3;
+    const bossWave = n % 3 === 0;   // r76：3 波一个 Boss（BOSS_EVERY）
+    const eliteWave = !bossWave && n % 3 === 1;   // r76：精英波插在 Boss 波后一格
     // 战场扩大到 200×200 后，每波追加少量敌人，避免密度被摊薄。
     // r42：前 7 波不变；第 8 波起增速放缓（2.5/波 → 1.4/波），
     // 省下的数量折成单体血量（5%/波，封顶 +30%）——与联机 (core/world.js) 同一条曲线。
     const base = (n <= 7
       ? 2 + n * 2 + Math.min(6, Math.floor(n / 2))
-      : Math.round(19 + (n - 7) * 1.4)) - (n % 5 === 3 ? 2 : 0);
+      : Math.round(19 + (n - 7) * 1.4)) - (n % 3 === 1 ? 2 : 0);
     const hpBoost = n <= 7 ? 1 : 1 + Math.min(0.30, (n - 7) * 0.05);
     const count = base;
     const hp = Math.round((55 + n * 14) * hpBoost);
@@ -1588,16 +1589,23 @@ export class Game {
     }
   }
 
-  /** 哨戒的两道光束：位置/角度直接读 Boss 本体，判定在 Enemy 那边 */
+  /** 哨戒的两道光束 / 磁暴的锁定射线：位置/角度直接读 Boss 本体，判定在 Enemy 那边 */
   _syncBeams() {
     const list = this._beamList;
     list.length = 0;
     for (const e of this.enemies) {
-      if (e.bossKind !== 'warden' || !e.alive || e.laserYaw === undefined) continue;
-      const p = e.position;
-      const len = BOSS_SKILLS.laser.len;
-      list.push({ x: p.x, z: p.z, yaw: e.laserYaw, len });
-      list.push({ x: p.x, z: p.z, yaw: e.laserYaw + Math.PI, len });
+      if (!e.alive) continue;
+      if (e.bossKind === 'warden' && e.laserYaw !== undefined) {
+        const p = e.position;
+        const len = BOSS_SKILLS.laser.len;
+        list.push({ x: p.x, z: p.z, yaw: e.laserYaw, len });
+        list.push({ x: p.x, z: p.z, yaw: e.laserYaw + Math.PI, len });
+      }
+      // 磁暴（r76）：只有灼烧阶段画射线（蓄能期的预警线走瞄准线特效）
+      if (e.bossKind === 'railgun' && e.castKind === 'railBeam' && e.railYaw !== undefined) {
+        const p = e.position;
+        list.push({ x: p.x, z: p.z, yaw: e.railYaw, len: BOSS_SKILLS.railgun.len });
+      }
     }
     this.beamVis.sync(list);
   }
@@ -1611,6 +1619,20 @@ export class Game {
     enemy.summoner = summoner;
     this.enemies.push(enemy);
     this.effects.explosion(new THREE.Vector3(x, 1, z), 0xc06bd8, 6, 0.6);
+  }
+
+  /**
+   * 巢母的导弹无人机（r76）：悬停在巢母周围的环上发射追踪弹。
+   * 与自杀无人机（drone）不同：不自爆、可被击落，是巢母护盾的"发生器"——
+   * 全部打掉才会触发核心暴露窗口。
+   */
+  spawnMDrone(summoner, x, z, hp) {
+    const enemy = new Enemy(this.scene, {
+      x, z, hp, speed: 5, type: 'mdrone', camera: this.camera, patrolRoute: null,
+    });
+    enemy.summoner = summoner;
+    this.enemies.push(enemy);
+    this.effects.explosion(new THREE.Vector3(x, 1, z), 0xff3b6b, 6, 0.6);
   }
 
   /** 终焉二阶段的精英护卫（r46）：走同一套小兵 AI，只是血更厚 */
@@ -1688,13 +1710,17 @@ export class Game {
       team,
       damage,
       speed: bulletSpeed,
-      life: 3,
+      life: opts.life ?? 3,
       pierce: opts.pierce ?? 0,
       explosive: opts.explosive ?? 0,
       splashMul: opts.splashMul ?? 1,
       color: opts.color,
       glow: opts.glow,
       scale: opts.scale ?? 1,
+      // 追踪导弹（r76 巢母）：target 传玩家位置的活引用，转向受 turn 限制
+      target: opts.target ?? null,
+      turn: opts.turn ?? 2.2,
+      isMissile: opts.isMissile ?? false,
     }));
     this.effects.muzzle(pos, aim);
     tank.recoil();
@@ -1941,6 +1967,8 @@ export class Game {
   }
 
   _updateBullets(dt) {
+    // 本帧是否同时存在追踪导弹与玩家子弹（决定要不要跑拦截判定）
+    this._hasMissiles = this.bullets.some((x) => x.alive && x.isMissile);
     for (let i = this.bullets.length - 1; i >= 0; i--) {
       const b = this.bullets[i];
       b.update(dt);
@@ -1954,6 +1982,26 @@ export class Game {
         b.destroy();
         this.bullets.splice(i, 1);
         continue;
+      }
+
+      // 追踪导弹拦截（r76 巢母）：玩家子弹贴到敌方导弹就把它打掉。
+      // 拦截是"挡输出"而不是得分来源——不进 kills/score。
+      // 被打掉的导弹只标记销毁：本体从数组摘除交给外层循环
+      // （降序遍历，alive=false 的项会在当帧或下一帧被安全清掉）。
+      if (b.team === 'player' && this._hasMissiles) {
+        let intercepted = false;
+        for (const m of this.bullets) {
+          if (m === b || !m.alive || !m.isMissile) continue;
+          if (Math.hypot(m.pos.x - b.pos.x, m.pos.z - b.pos.z) < BOSS_SKILLS.missileDrone.missile.downR) {
+            this.effects.explosion(m.pos.clone().setY(1.2), 0xff8a5a, 8, 0.5);
+            m.destroy();
+            b.destroy();
+            this.bullets.splice(i, 1);
+            intercepted = true;
+            break;
+          }
+        }
+        if (intercepted) continue;
       }
 
       // 坦克
@@ -2001,6 +2049,11 @@ export class Game {
         const facing = hitTarget.group.rotation.y;
         const dot = Math.sin(facing) * b.dir.x + Math.cos(facing) * b.dir.z;
         if (dot > 0.25) dmg = Math.max(1, Math.round(dmg * (hitTarget.armorMul ?? 0.2)));
+      }
+      // 巢母核心暴露（r76）：护卫（导弹无人机）全灭的窗口里受伤 ×1.5。
+      // 与铁壁破防同一条设计语法：清杂 → 开窗 → 爆发。
+      if (hitTarget !== this.player && hitTarget.expose) {
+        dmg = Math.max(1, Math.round(dmg * BOSS_SKILLS.expose.exposeMul));
       }
       const died = hitTarget.takeDamage(dmg);
       this.effects.spark(b.pos);
@@ -2625,6 +2678,8 @@ export class Game {
       for (let i = this.enemies.length - 1; i >= 0; i--) {
         this.enemies[i].update(dt, this);
       }
+      // 无人机实例批：桨叶旋转与自动清理（r76）
+      updateDroneBatches(this.scene, dt);
       this._separate();
       this._updateBullets(dt);
       this._updateZones(dt);

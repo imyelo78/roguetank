@@ -33,6 +33,7 @@ export class Bullet {
     pos, dir, team = 'player', speed = 62, damage = 25, life = 2.4,
     pierce = 0, explosive = 0, splashMul = 1,
     color, glow, scale = 1,
+    target = null, turn = 2.2, isMissile = false,
   }) {
     this.scene = scene;
     this.team = team;
@@ -48,6 +49,13 @@ export class Bullet {
     this.pos = pos.clone();
     this.dir = dir.clone().normalize();
     this.prev = this.pos.clone();
+    // ---- 追踪导弹（r76 巢母）----
+    // target 是玩家位置的**活引用**（Vector3 会随玩家移动），每帧朝它转，
+    // 转向速率受 turn 限制——限制转向才是"可躲"的关键，完全锁定等于必中。
+    // isMissile 标记给拦截判定用：玩家子弹贴到导弹就把它打掉。
+    this.target = target;
+    this.turn = turn;
+    this.isMissile = isMissile;
 
     const isPlayer = team === 'player';
     const coreColor = color ?? (isPlayer ? 0xfff3c4 : 0xffd0c0);
@@ -67,6 +75,19 @@ export class Bullet {
   update(dt) {
     if (!this.alive) return false;
     this.prev.copy(this.pos);
+    // 追踪转向：只转水平角，保持原俯角（导弹从悬停高度平飞，不需要爬升）
+    if (this.target) {
+      const tyaw = Math.atan2(this.target.x - this.pos.x, this.target.z - this.pos.z);
+      const cyaw = Math.atan2(this.dir.x, this.dir.z);
+      let d = tyaw - cyaw;
+      while (d > Math.PI) d -= Math.PI * 2;
+      while (d < -Math.PI) d += Math.PI * 2;
+      const max = this.turn * dt;
+      d = Math.max(-max, Math.min(max, d));
+      const ny = cyaw + d;
+      const h = Math.hypot(this.dir.x, this.dir.z);
+      if (h > 1e-4) this.dir.set(Math.sin(ny) * h, this.dir.y, Math.cos(ny) * h).normalize();
+    }
     this.pos.addScaledVector(this.dir, this.speed * dt);
     this.mesh.position.copy(this.pos);
     this.life -= dt;

@@ -777,7 +777,7 @@ function buildBalanced(group, s, mats, hi, fancy) {
 // ======================================================================
 // 通用（敌方）车体：介于均衡型与简化之间，保证多敌人时开销可控
 // ======================================================================
-function buildStandard(group, s, mats, hi) {
+function buildStandard(group, s, mats, hi, fancy, type) {
   const wheels = [];
   addRunningGear(group, s, mats, hi, wheels);
 
@@ -801,6 +801,62 @@ function buildStandard(group, s, mats, hi) {
   add(turret, CYLZ(0.12, 0.15, BARREL_LEN, 10), mats.metal, 0, 0.06, 0.55, 0, 0, 0, true);
   add(turret, BOX(0.3, 0.26, 0.26), mats.dark, 0, 0.06, 0.55 + BARREL_LEN - 0.14, 0, 0, 0, true);
 
+  // ------------------------------------------------------------------
+  // r76：新 boss 专属特征件（自由发挥已授权）。
+  // 原则：件数克制（每个 boss ≤8 件），全部挂 group / turret 直接子级
+  // → 自动进 TankBatch 合批；造型直接服务技能可读性——玩家看外形就该
+  // 猜到它会干什么。
+  // ------------------------------------------------------------------
+  if (type === 'boss_railgun') {
+    // 磁暴：肩部双立式线圈 + 电芯。蓄能时 Enemy 侧的 cast 光效接在
+    // 炮塔上，线圈就是"能量从哪来"的可视答案。
+    const COIL = geo('torus:0.32:0.05', () => {
+      const g = new THREE.TorusGeometry(0.32, 0.05, 6, 14);
+      g.rotateX(Math.PI / 2);      // 环面朝上，立式叠层
+      return g;
+    });
+    for (const sx of [0.62, -0.62]) {
+      for (let k = 0; k < 3; k++) {
+        add(turret, COIL, mats.accent, sx, 0.16 + k * 0.17, -0.22);
+      }
+      add(turret, CYLY(0.1, 0.12, 0.14, 6), basicMat(0x9b7bff), sx, 0.68, -0.22);
+    }
+  } else if (type === 'boss_flamer') {
+    // 炙焰：背部双燃料罐（横置圆柱 + 端盖）+ 炮口宽喷嘴。
+    // 火焰锥从这根喇叭口里出来，fuel 罐被击中不掉血但告诉玩家"怕火"。
+    const TANK = geo('cx:0.2:0.2:1.1:8', () => new THREE.CylinderGeometry(0.2, 0.2, 1.1, 8).rotateZ(Math.PI / 2));
+    for (const sx of [0.34, -0.34]) {
+      add(turret, TANK, mats.accent, sx, 0.42, -0.5);
+      add(turret, CYLX(0.12, 0.12, 0.1, 8), mats.metal, sx, 0.42, -1.08);
+    }
+    add(turret, CYLZ(0.26, 0.16, 0.55, 8), mats.dark, 0, 0.06, 0.55 + BARREL_LEN + 0.1);
+  } else if (type === 'boss_howell') {
+    // 重锤：曲射榴弹炮——原管后接一段加长身管 + 大制退器，
+    // 车体尾部两根驻锄（开炮时撑在地上，"这货打得很远"的共识符号）。
+    add(turret, CYLZ(0.13, 0.16, 1.3, 10), mats.metal, 0, 0.06, 0.55 + BARREL_LEN, 0, 0, 0, true);
+    add(turret, CYLZ(0.19, 0.19, 0.5, 8), mats.dark, 0, 0.06, 0.55 + BARREL_LEN + 1.3 + 0.2);
+    const hoeZ = -s.hl * 0.5 - 0.3;
+    for (const sx of [0.75, -0.75]) {
+      add(group, BOX(0.14, 0.95, 0.14), mats.metal, sx, 0.32, hoeZ, 0.55, 0, 0, true);
+    }
+  } else if (type === 'boss_carrier') {
+    // 巢母：宽甲板（放无人机要场地）+ 炮塔后两根上仰发射轨
+    // + 顶面蜂巢舱口（2×3 起降口阵列）。
+    const halfW = s.hw + 0.28;
+    for (const sx of [halfW, -halfW]) {
+      add(group, BOX(0.56, s.hh * 0.55, s.hl * 0.85), mats.accent, sx, s.hy, 0, 0, 0, 0, true);
+    }
+    for (const sx of [0.42, -0.42]) {
+      add(turret, BOX(0.14, 0.1, 1.3), mats.metal, sx, 0.5, -0.55, -0.35, 0, 0, true);
+    }
+    const HATCH = geo('cy:0.1:0.1:0.12:6', () => new THREE.CylinderGeometry(0.1, 0.1, 0.12, 6));
+    for (const hx of [-0.24, 0, 0.24]) {
+      for (const hz of [-0.1, 0.16]) {
+        add(turret, HATCH, mats.dark, hx, 0.5, hz);
+      }
+    }
+  }
+
   const muzzle = new THREE.Object3D();
   muzzle.position.set(0, 0.06, 0.55 + BARREL_LEN);
   turret.add(muzzle);
@@ -812,6 +868,82 @@ function buildStandard(group, s, mats, hi) {
   // 低模敌人的履带也滚各自的里程（与 fancy 的贴图 offset 同密度同限幅）。
   return { turret, muzzle, wheels, wheelRadius: s.wr, lampSeat: { x: -0.28, y: 0.52, z: -0.16 },
     tracks: { perMeter: 3 / s.tl, batch: true } };
+}
+
+// ======================================================================
+// r76 敌军特种造型（低模合批路径，Mesh 全挂 group / turret 直接子级）
+// ----------------------------------------------------------------------
+// 炮台：以前是"一辆不能动的坦克"——车体、履带齐全，只是不走。
+// 永固工事才是它该有的样子：八角混凝土底座 + 矮炮座 + 长身管。
+// 没有履带没有车头，玩家一眼读懂"它追不了你，但它打得远"。
+// 补给车：以前车顶还架着主炮，但它 damage=0 根本不开火——那根炮
+// 纯属误导（玩家以为会被轰）。改成军用卡车：驾驶室 + 帆布货棚 +
+// 车尾弹药箱，观察塔代替炮塔（turret/muzzle 挂点仍要给 Tank 用）。
+// 两个 builder 的几何/材质都走模块级缓存 → 同类工事自动进同一个
+// PartBatch，一整片炮台也就多两三个 draw call。
+// ======================================================================
+const CONCRETE = () => mat(0x9a948a, { roughness: 0.95, metalness: 0.02 });
+const CONCRETE_DARK = () => mat(0x7d766c, { roughness: 0.95, metalness: 0.02 });
+
+function buildBunker(group, s, mats, hi) {
+  // 两层八角混凝土台：下层大而矮压得住场，上层收进给炮座让位
+  add(group, CYLY(1.5, 1.7, 0.55, 8, Math.PI / 8), CONCRETE(), 0, 0.27, 0, 0, 0, 0, true);
+  add(group, CYLY(1.1, 1.3, 0.5, 8, Math.PI / 8), CONCRETE_DARK(), 0, 0.8, 0, 0, 0, 0, true);
+  // 底座四角的反坦克桩（工事的"身份标识"，斜口短桩）
+  for (const [px, pz] of [[1.35, 1.35], [-1.35, 1.35], [1.35, -1.35], [-1.35, -1.35]]) {
+    add(group, CYLY(0.05, 0.11, 0.5, 6), mats.metal, px, 0.55, pz, 0, 0, 0, true);
+  }
+
+  const turret = new THREE.Group();
+  turret.position.y = 1.05;   // 上层台顶
+  group.add(turret);
+
+  // 矮炮塔：扁八棱柱 + 顶部舱盖
+  add(turret, CYLY(0.8, 1.0, 0.6, 8, Math.PI / 8), mats.body, 0, 0.3, 0, 0, 0, 0, true);
+  add(turret, CYLY(0.28, 0.32, 0.14, 8), mats.accent, -0.35, 0.66, -0.1);
+  // 炮盾 + 长身管 + 炮口制退器（range 46 的存在感全靠这根管子）
+  add(turret, CYLZ(0.42, 0.5, 0.35, 8), mats.accent, 0, 0.3, 0.75, 0, 0, 0, true);
+  add(turret, CYLZ(0.12, 0.16, 2.8, 10), mats.metal, 0, 0.3, 0.9, 0, 0, 0, true);
+  add(turret, CYLZ(0.16, 0.16, 0.45, 8), mats.dark, 0, 0.3, 3.25);
+
+  const muzzle = new THREE.Object3D();
+  muzzle.position.set(0, 0.3, 3.7);
+  turret.add(muzzle);
+
+  return { turret, muzzle, wheels: [], wheelRadius: 0,
+    lampSeat: { x: -0.35, y: 0.75, z: -0.1 }, tracks: null };
+}
+
+function buildCargo(group, s, mats, hi) {
+  // 底盘 + 车头驾驶室 + 挡风玻璃
+  add(group, BOX(1.9, 0.45, 4.4), mats.metal, 0, 0.62, 0, 0, 0, 0, true);
+  add(group, BOX(1.85, 0.9, 1.35), mats.body, 0, 1.3, 1.4, 0, 0, 0, true);
+  add(group, BOX(1.6, 0.42, 0.06), mats.dark, 0, 1.45, 2.07);
+  // 帆布货棚（accent 暖色，和战斗车辆拉开色差）+ 顶棚压条
+  add(group, BOX(2.0, 1.4, 2.7), mats.accent, 0, 1.45, -0.6, 0, 0, 0, true);
+  add(group, BOX(2.06, 0.08, 2.76), mats.dark, 0, 2.18, -0.6);
+  // 车尾弹药箱：治疗车的"物资"外露一点，玩家一看就知道先打它会断奶
+  add(group, BOX(0.55, 0.4, 0.42), mats.dark, -0.5, 1.0, 0.85, 0, 0.12, 0, true);
+  add(group, BOX(0.55, 0.4, 0.42), mats.metal, 0.5, 1.0, 0.8, 0, -0.08, 0, true);
+  add(group, BOX(0.5, 0.36, 0.4), mats.dark, 0, 1.02, 1.15, 0, 0.3, 0, true);
+  // 六轮：前桥一只方向轮位 + 后双桥
+  const wheels = [];
+  for (const [wx, wz] of [[0.98, 1.5], [-0.98, 1.5], [0.98, -0.3], [-0.98, -0.3], [0.98, -1.4], [-0.98, -1.4]]) {
+    wheels.push(add(group, CYLX(0.42, 0.42, 0.32, 10), mats.dark, wx, 0.42, wz, 0, 0, 0, true));
+  }
+
+  // 观察塔代替炮塔：Tank 类要求 turret/muzzle 挂点存在（后座/瞄准都写它们），
+  // 补给车 damage=0 永不开火，这两个挂点只是占位。
+  const turret = new THREE.Group();
+  turret.position.y = 1.78;
+  group.add(turret);
+  add(turret, CYLY(0.18, 0.22, 0.45, 6), mats.metal, 0, 0.22, 0);
+  const muzzle = new THREE.Object3D();
+  muzzle.position.set(0, 0.45, 0.1);
+  turret.add(muzzle);
+
+  return { turret, muzzle, wheels, wheelRadius: 0.42,
+    lampSeat: { x: -0.3, y: 0.5, z: 0 }, tracks: null };
 }
 
 // 只有一款车：豹式。
@@ -926,8 +1058,11 @@ export class Tank {
     // 敌人（chassisId === 'standard'）走低模；其余一律豹式。
     // 注意兜底是 buildBalanced 而不是 buildStandard：宁可多画几个零件，
     // 也不能让玩家的车悄悄变成一个"不是设计稿里那辆"的简模。
-    const builder = chassisId === 'standard' ? buildStandard : (BUILDERS[chassisId] || BUILDERS.panther);
-    const parts = builder(this.group, s, mats, hi, fancy);
+    // r76：炮台/补给车有专属低模（永固工事 / 军用卡车），按敌人 type 分派。
+    const builder = chassisId === 'standard'
+      ? (opts.type === 'turret' ? buildBunker : opts.type === 'support' ? buildCargo : buildStandard)
+      : (BUILDERS[chassisId] || BUILDERS.panther);
+    const parts = builder(this.group, s, mats, hi, fancy, opts.type);
 
     this.turret = parts.turret;
     this.muzzle = parts.muzzle;

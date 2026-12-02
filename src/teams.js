@@ -74,6 +74,13 @@ const ENEMY_SKINS = {
   boss_warden: { body: 0xb8b0a0, accent: 0x6a6458, metal: 0x21302c },
   boss_twin: { body: 0x8a3a7a, accent: 0x4a1e40, metal: 0x262233 },
   boss_terminus: { body: 0x7a1f33, accent: 0x42101b, metal: 0x2a2028 },
+  // r76 新增四种（按 docs/坦克总表.md 定稿的车体色）+ 巢母的导弹无人机。
+  boss_railgun: { body: 0x5e2a5a, accent: 0x321630, metal: 0x242230 },
+  boss_flamer: { body: 0xc06a18, accent: 0x6a3808, metal: 0x302e22 },
+  boss_howell: { body: 0x736662, accent: 0x3d3532, metal: 0x2a2f36 },
+  boss_carrier: { body: 0x7a1f33, accent: 0x42101b, metal: 0x2a2028 },
+  // 导弹无人机：与自杀无人机（品红）同族但更暗一档，远看同族近看可辨
+  mdrone: { body: 0x7c3058, accent: 0x441830, metal: 0x2a2432 },
 };
 
 /** 敌方识别灯：血红，和敌方血条同色 */

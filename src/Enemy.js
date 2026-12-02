@@ -1,5 +1,6 @@
 import * as THREE from '../vendor/three.module.js';
 import { Tank } from './Tank.js';
+import { DroneMesh } from './DroneMesh.js';
 import { R } from './rng.js';
 import { enemySkin } from './teams.js';
 import { solveIntercept, AIM_DEFAULTS, flatPitch, dirFrom } from './core/aim.js';
@@ -63,10 +64,13 @@ export class Enemy {
     const turret = type === 'turret';      // 炮台：固定、超远射程、瞄准线预警
     const support = type === 'support';    // 补给车：治疗光环、会逃跑
     const shield = type === 'shield';      // 重盾兵：正面减伤，绕后有戏
+    // 巢母的导弹无人机（r76）：悬停、可击落、发射追踪弹
+    const mdrone = type === 'mdrone';
 
     const scale = boss ? bossInfo.scale
       : drone ? 0.62
-      : turret ? 0.95
+      : mdrone ? 0.75
+      : turret ? 1.25
       : support ? 1.05
       : shield ? 1.12
       : charger ? 0.85 : elite ? 1.18 : 1;
@@ -77,24 +81,37 @@ export class Enemy {
     // 而组队那边压根没传颜色，全走默认绿——两处不一致的根源就是"各写一份"。
     const bodies = enemySkin(type);
 
-    this.tank = new Tank(scene, {
-      team: 'enemy',
-      detail: 'low',
-      idLamp: false,
-      body: bodies.body,
-      accent: bodies.accent,
-      metal: bodies.metal,
-      hp,
-      speed: speed * speedMul,
-      x,
-      z,
-      // 战役布阵要"车头朝历史方向"；无尽模式仍然每辆随机朝向，
-      // 否则一开局所有敌人炮口都朝同一个方向，看起来像摆拍。
-      rotY: rotY != null ? rotY : R.combat() * Math.PI * 2,
-    });
+    // r76：无人机/导弹无人机不再用坦克低模（"悬空的迷你坦克"），
+    // 改走四旋翼专用网格 + 独立实例批。接口对齐 Tank 子集，上层代码无感。
+    this.tank = (drone || mdrone)
+      ? new DroneMesh(scene, {
+          hp,
+          speed: speed * speedMul,
+          variant: mdrone ? 'missile' : 'bomber',
+          x,
+          z,
+        })
+      : new Tank(scene, {
+          team: 'enemy',
+          detail: 'low',
+          idLamp: false,
+          // r76：Tank 构造器按 type 分派专属低模（炮台→永固工事、补给车→卡车）
+          type,
+          body: bodies.body,
+          accent: bodies.accent,
+          metal: bodies.metal,
+          hp,
+          speed: speed * speedMul,
+          x,
+          z,
+          // 战役布阵要"车头朝历史方向"；无尽模式仍然每辆随机朝向，
+          // 否则一开局所有敌人炮口都朝同一个方向，看起来像摆拍。
+          rotY: rotY != null ? rotY : R.combat() * Math.PI * 2,
+        });
     this.tank.group.scale.setScalar(scale);
     this.tank.radius = boss ? bossInfo.radius
       : drone ? 0.9
+      : mdrone ? 0.8
       : turret ? 1.3
       : support ? 1.5
       : shield ? 1.55
@@ -105,6 +122,7 @@ export class Enemy {
     this.isBoss = boss;
     this.isElite = elite;
     this.flying = drone;
+    this.isMDrone = mdrone;
     this.turretStatic = turret;
     this.support = support;
     if (shield) this.tank.isShielded = true;   // 供子弹结算做正面减伤
@@ -133,7 +151,7 @@ export class Enemy {
     this.bossName = bossInfo ? bossInfo.name : null;
     this.coreColor = bossInfo ? bossInfo.core : 0xff6a2a;
     this.damage = damage ?? (boss ? bossInfo.damage
-      : turret ? 12 : shield ? 8 : drone ? 10 : elite ? 10 : support ? 0 : 7);
+      : turret ? 12 : shield ? 8 : drone ? 10 : mdrone ? 0 : elite ? 10 : support ? 0 : 7);
     this.baseScale = scale;
     this.camera = camera;
 
@@ -458,6 +476,10 @@ export class Enemy {
       this._updateDrone(dt, ctx, dist, dx, dz);
       return;
     }
+    if (this.isMDrone) {
+      this._updateMDrone(dt, ctx, dist, dx, dz);
+      return;
+    }
     if (this.turretStatic) {
       this._updateTurret(dt, ctx, dist, dx, dz);
       return;
@@ -582,6 +604,48 @@ export class Enemy {
       p.y = 0;
       ctx.chargerBurst(this, this.selfDestruct.damage, this.selfDestruct.radius);
       return;
+    }
+    this._updateBar();
+  }
+
+  /**
+   * 导弹无人机（r76 巢母护卫）：悬停在巢母周围 14m 环上，向玩家发射追踪弹。
+   * 与自杀无人机的三点不同：不自爆、可以飞很远（绕巢母）、本体可被击落。
+   * 弱点闭环在巢母那边：全部打光 → 核心暴露窗口。
+   */
+  _updateMDrone(dt, ctx, dist, dx, dz) {
+    const tank = this.tank;
+    const p = tank.group.position;
+    this.bobT = (this.bobT || 0) + dt;
+
+    // 悬停环绕：绕召唤者慢速转圈（0.45 rad/s，一圈约 14 秒）。
+    // 转圈而不是定悬停：玩家打它时要带提前量，比打固定靶多一层小交互。
+    const owner = this.summoner;
+    if (owner && owner.alive) {
+      this.orbitA = (this.orbitA ?? Math.atan2(p.x - owner.position.x, p.z - owner.position.z)) + 0.45 * dt;
+      const R = BOSS_SKILLS.missileDrone.hoverR;
+      const gx = owner.position.x + Math.sin(this.orbitA) * R;
+      const gz = owner.position.z + Math.cos(this.orbitA) * R;
+      const ddx = gx - p.x, ddz = gz - p.z;
+      const d = Math.hypot(ddx, ddz) || 1;
+      const step = Math.min(d, tank.speed * dt);
+      p.x += (ddx / d) * step;
+      p.z += (ddz / d) * step;
+    }
+    // 机头朝玩家（发射方向），高度略高于自杀无人机（挂弹舱在腹部）
+    tank.aimTowards(Math.atan2(dx, dz), dt, 5);
+    p.y = 1.35 + Math.sin(this.bobT * 3.2) * 0.25;
+
+    this.fireCd -= dt;
+    if (this.los && dist < 34 && this.fireCd <= 0 && this.spawnShield <= 0) {
+      this.fireCd = BOSS_SKILLS.missileDrone.fireCd;
+      const M = BOSS_SKILLS.missileDrone.missile;
+      // target 传玩家位置的活引用：导弹每帧朝玩家转，转向受 turn 限制（可躲）
+      ctx.fire(tank, new THREE.Vector3(dx, 0, dz).normalize(), M.dmg, 'enemy', {
+        speed: M.speed, target: ctx.player.group.position, turn: M.turn,
+        isMissile: true, life: M.life, color: 0xffc9d8, glow: 0xff3b6b, scale: 1.1,
+      });
+      ctx.effects.explosion(p.clone().setY(1.4), 0xff3b6b, 4, 0.3);
     }
     this._updateBar();
   }
@@ -897,6 +961,106 @@ export class Enemy {
       return true;
     }
 
+    // ---- 磁暴：蓄能 → 锁定灼烧（r76）----
+    // 动词是"藏"：蓄能期炮口一直跟踪，但断掉视线就冻结在"最后看到的角度"——
+    // 射线打在空地上。亮出来就吃满灼烧，而且射线穿透掩体，跑出光带才免伤。
+    if (this.castKind === 'railCharge') {
+      this.castT -= dt;
+      const yaw = Math.atan2(dx, dz);
+      tank.aimTowards(yaw, dt, 6);
+      if (this.los) this.railSeenYaw = tank.turretYaw;
+      if (this.castT <= 0) {
+        this.railYaw = this.los ? tank.turretYaw : (this.railSeenYaw ?? tank.turretYaw);
+        tank.setAim(this.railYaw);
+        this.castKind = 'railBeam';
+        this.castT = SKILL.railgun.dur;
+        this.castDur = SKILL.railgun.dur;
+        this.railAcc = 0;
+        ctx.shake = Math.max(ctx.shake, 0.2);
+        ctx.effects.explosion(p.clone().setY(2), this.coreColor, 18, 0.8);
+        ctx.hud.showMessage(`${this.bossName} · 电磁射击`, 0.9);
+      }
+      return true;
+    }
+    if (this.castKind === 'railBeam') {
+      this.castT -= dt;
+      // 判定用 bosskit 的 laserHits（纯几何，无视线检查）——穿透掩体是磁暴的语义
+      this.railAcc = (this.railAcc || 0) + dt;
+      if (this.railAcc >= SKILL.railgun.tick) {
+        const per = SKILL.railgun.dps * this.railAcc;
+        this.railAcc = 0;
+        if (ctx.hurtPlayer && laserHits(p.x, p.z, this.railYaw, player.x, player.z)) {
+          ctx.hurtPlayer(per, true);
+        }
+      }
+      if (Math.random() < 0.4) {
+        const t = 2 + Math.random() * SKILL.railgun.len * 0.7;
+        ctx.effects.explosion(new THREE.Vector3(
+          p.x + Math.sin(this.railYaw) * t, 1.2, p.z + Math.cos(this.railYaw) * t
+        ), this.coreColor, 3, 0.3);
+      }
+      if (this.castT <= 0) {
+        this.castKind = null;
+        this.skillT = this.enraged ? SKILL.railgun.enragedCd : SKILL.railgun.cd;
+      }
+      return true;
+    }
+
+    // ---- 炙焰：锥形火焰（r76）----
+    // 动词是"避"：方向在起手预警结束时冻结（和冲刺同一条"可读"底线），
+    // 玩家横向跑出锥面即免伤；站在锥心里每 0.25 秒结一次持续伤害。
+    if (this.castKind === 'flame') {
+      this.castT -= dt;
+      if (this.castT > SKILL.flame.dur) {
+        // 起手预警：喷口点火，继续跟踪，最后 0.05s 冻结方向
+        tank.aimTowards(Math.atan2(dx, dz), dt, 6);
+        if (this.castT - SKILL.flame.dur <= 0.05) this.flameYaw = tank.turretYaw;
+      } else {
+        if (this.flameYaw === undefined) this.flameYaw = tank.turretYaw;
+        tank.setAim(this.flameYaw);
+        this.flameAcc = (this.flameAcc || 0) + dt;
+        if (this.flameAcc >= SKILL.flame.tick) {
+          const per = SKILL.flame.dps * this.flameAcc;
+          this.flameAcc = 0;
+          const pdx = player.x - p.x, pdz = player.z - p.z;
+          const pd = Math.hypot(pdx, pdz);
+          if (pd < SKILL.flame.range) {
+            const ang = Math.atan2(pdx, pdz);
+            const off = Math.atan2(Math.sin(ang - this.flameYaw), Math.cos(ang - this.flameYaw));
+            if (Math.abs(off) < SKILL.flame.cone) ctx.hurtPlayer(per, true);
+          }
+        }
+        // 火舌：锥面里随机炸小火团（视觉）
+        if (Math.random() < 0.6) {
+          const a = this.flameYaw + (Math.random() - 0.5) * SKILL.flame.cone * 1.6;
+          const r2 = 3 + Math.random() * SKILL.flame.range;
+          ctx.effects.explosion(new THREE.Vector3(
+            p.x + Math.sin(a) * r2, 0.8, p.z + Math.cos(a) * r2
+          ), 0xff8a2a, 4, 0.35);
+        }
+      }
+      if (this.castT <= 0) {
+        this.castKind = null;
+        this.flameYaw = undefined;
+        this.skillT = this.enraged ? SKILL.flame.enragedCd : SKILL.flame.cd;
+      }
+      return true;
+    }
+
+    // ---- 重锤：踩踏冲击（r76）----
+    // 贴脸不是白给，但冲击有 1s 预警圈——"贴"考验的是贴着的同时躲踩踏。
+    if (this.castKind === 'stompWarn') {
+      this.castT -= dt;
+      if (this.castT <= 0) {
+        if (ctx.bossShock) ctx.bossShock(p, SKILL.stomp.r, SKILL.stomp.dmg);
+        if (ctx.addZone) ctx.addZone(ZONE.SHOCK, p.x, p.z, SKILL.stomp.r, 0.5);
+        ctx.effects.explosion(p.clone().setY(1), 0x9aa2b0, 24, 1);
+        ctx.shake = Math.max(ctx.shake, 0.35);
+        this.castKind = null;
+      }
+      return true;
+    }
+
     if (this.castKind === 'dash') {
       this.castT -= dt;
       const step = (SKILL.dash.dist / SKILL.dash.dur) * dt;
@@ -1149,6 +1313,114 @@ export class Enemy {
       return false;   // 阶段一：交给普通 AI 的主炮与三连点射
     }
 
+    // ---- 炙焰：火径（持续型，r76）----
+    // 移动路径上周期性留燃烧带——复用岩浆 zone，判定/结算同一套。
+    // 注意：这里不 return，让下面的冷却区继续走（喷火起手在冷却区触发）。
+    if (kind === 'flamer') {
+      this.trailT = (this.trailT ?? SKILL.trail.cd * 0.6) - dt / (this.cdMul || 1);
+      if (this.trailT <= 0) {
+        this.trailT = SKILL.trail.cd;
+        if (ctx.addZone) ctx.addZone(ZONE.LAVA, p.x, p.z, SKILL.trail.r, SKILL.trail.dur);
+      }
+    }
+
+    // ---- 重锤：曲射覆盖 + 踩踏反击（持续型，r76）----
+    // 动词是"贴"：minRange 外弹幕锁玩家（1 锁 2 封），盲区内只打圈外——
+    // 贴脸就是安全区，但踩踏冲击惩罚站得太近，且预警 1s 可躲。
+    if (kind === 'howell') {
+      const pd = Math.hypot(player.x - p.x, player.z - p.z);
+      this.arcT = (this.arcT ?? SKILL.arc.cd * 0.5) - dt / (this.cdMul || 1);
+      if (this.arcT <= 0) {
+        this.arcT = this.enraged ? SKILL.arc.enragedCd : SKILL.arc.cd;
+        if (ctx.addZone) {
+          const r = SKILL.arc.r;
+          const half = ctx.world.half;
+          if (pd > SKILL.arc.minRange) {
+            // 盲区外：一发锁玩家 + 两发封外围
+            ctx.addZone(ZONE.BLAST, player.x, player.z, r, SKILL.arc.warn);
+            for (let i = 0; i < SKILL.arc.count - 1; i++) {
+              const a = R.combat() * Math.PI * 2;
+              const d2 = 6 + R.combat() * 6;
+              const bx = THREE.MathUtils.clamp(player.x + Math.sin(a) * d2, -half + 6, half - 6);
+              const bz = THREE.MathUtils.clamp(player.z + Math.cos(a) * d2, -half + 6, half - 6);
+              ctx.addZone(ZONE.BLAST, bx, bz, r, SKILL.arc.warn);
+            }
+          } else {
+            // 盲区内：全部打圈外随机方位（贴脸安静，往外跑就进弹幕）
+            for (let i = 0; i < SKILL.arc.count; i++) {
+              const a = R.combat() * Math.PI * 2;
+              const d2 = SKILL.arc.minRange + 2 + R.combat() * 8;
+              const bx = THREE.MathUtils.clamp(p.x + Math.sin(a) * d2, -half + 6, half - 6);
+              const bz = THREE.MathUtils.clamp(p.z + Math.cos(a) * d2, -half + 6, half - 6);
+              ctx.addZone(ZONE.BLAST, bx, bz, r, SKILL.arc.warn);
+            }
+          }
+          ctx.hud.showMessage(`${this.bossName} · 曲射覆盖`, 0.9);
+        }
+      }
+      this.stompT = (this.stompT ?? SKILL.stomp.cd) - dt / (this.cdMul || 1);
+      if (this.stompT <= 0 && pd < SKILL.stomp.r + 1) {
+        this.stompT = SKILL.stomp.cd;
+        this.castKind = 'stompWarn';
+        this.castT = SKILL.stomp.warn;
+        this.castDur = SKILL.stomp.warn;
+        ctx.effects.warn(p, SKILL.stomp.r, SKILL.stomp.warn, 0x7d8a99);
+        ctx.hud.showMessage(`${this.bossName} · 踩踏`, 0.9);
+        return true;
+      }
+      return false;
+    }
+
+    // ---- 巢母：蜂群 + 导弹无人机 + 核心暴露（持续型，r76）----
+    // 动词是"追"：本体由普通 AI 风筝（near 25 / far 40），技能全在召唤侧。
+    if (kind === 'carrier') {
+      // 自杀蜂群：持续压力，上限 8 只（自己名下）
+      this.swarmT = (this.swarmT ?? SKILL.swarm.cd * 0.5) - dt / (this.cdMul || 1);
+      if (this.swarmT <= 0) {
+        this.swarmT = this.enraged ? SKILL.swarm.cd * 0.7 : SKILL.swarm.cd;
+        let mine = 0;
+        for (const o of ctx.enemies) {
+          if (o.alive && o.type === 'drone' && o.summoner === this) mine++;
+        }
+        if (mine < SKILL.swarm.cap && ctx.spawnDrone) {
+          const n = Math.min(SKILL.swarm.count, SKILL.swarm.cap - mine);
+          const hp = Math.round((55 + ctx.wave * 14) * 0.3);
+          for (let i = 0; i < n; i++) {
+            const a = R.combat() * Math.PI * 2;
+            const r = 3.5 + R.combat() * 3;
+            ctx.spawnDrone(this, p.x + Math.sin(a) * r, p.z + Math.cos(a) * r, hp);
+          }
+          ctx.hud.showMessage(`${this.bossName} · 放飞蜂群`, 0.8);
+        }
+      }
+      // 导弹无人机：可击落的护卫，每架给护盾 +4%（上限 3 架 = 12%）
+      this.mdroneT = (this.mdroneT ?? SKILL.missileDrone.cd * 0.4) - dt / (this.cdMul || 1);
+      if (this.mdroneT <= 0) {
+        this.mdroneT = SKILL.missileDrone.cd;
+        let guards = 0;
+        for (const o of ctx.enemies) {
+          if (o.alive && o.type === 'mdrone' && o.summoner === this) guards++;
+        }
+        if (guards < SKILL.missileDrone.cap && ctx.spawnMDrone) {
+          const a = R.combat() * Math.PI * 2;
+          const x = p.x + Math.sin(a) * SKILL.missileDrone.hoverR;
+          const z = p.z + Math.cos(a) * SKILL.missileDrone.hoverR;
+          const hp = Math.round((55 + ctx.wave * 14) * SKILL.missileDrone.hpMul);
+          ctx.spawnMDrone(this, x, z, hp);
+          this.tank.shieldHp = Math.min(this.tank.maxHp * 0.12,
+            this.tank.shieldHp + this.tank.maxHp * 0.04);
+        }
+      }
+      // 核心暴露：护盾被打空 → 受伤 ×1.5（Game 的命中结算读 tank.expose）
+      const exposed = this.tank.shieldHp <= 0;
+      if (exposed && !this.tank.expose) {
+        ctx.hud.showMessage(`${this.bossName} · 核心暴露`, 1.2);
+        ctx.effects.explosion(p.clone().setY(2), this.coreColor, 20, 0.9);
+      }
+      this.tank.expose = exposed;
+      return false;
+    }
+
     // 狂暴词条：不改各技能的 cd 常量，让冷却"走得更快"，一处改动全覆盖
     this.skillT -= dt / (this.cdMul || 1);
     if (this.skillT > 0) return false;
@@ -1178,6 +1450,35 @@ export class Enemy {
       this.castDur = SKILL.dash.dur;
       this.skillT = this.enraged ? SKILL.dash.enragedCd : SKILL.dash.cd;
       ctx.hud.showMessage(`${this.bossName} · 突进`, 0.8);
+      return true;
+    }
+
+    if (kind === 'railgun') {
+      // 磁暴：只在有视线时起手（看不见就攒着），射程内才有意义
+      if (this.los && dist < 34) {
+        this.castKind = 'railCharge';
+        this.castT = SKILL.railgun.charge;
+        this.castDur = SKILL.railgun.charge;
+        this.skillT = this.enraged ? SKILL.railgun.enragedCd : SKILL.railgun.cd;
+        ctx.effects.warn(p, 3, SKILL.railgun.charge, this.coreColor);
+        ctx.hud.showMessage(`${this.bossName} · 蓄能`, 1.1);
+      } else {
+        this.skillT = 1.0;   // 没视线：稍后再试，别空转冷却
+      }
+      return true;
+    }
+
+    if (kind === 'flamer') {
+      // 炙焰：射程内且看得见才喷火；锥面方向在预警结束时冻结
+      if (this.los && dist < SKILL.flame.range + 2) {
+        this.castKind = 'flame';
+        this.castT = SKILL.flame.warn + SKILL.flame.dur;
+        this.castDur = this.castT;
+        this.skillT = this.enraged ? SKILL.flame.enragedCd : SKILL.flame.cd;
+        ctx.hud.showMessage(`${this.bossName} · 烈焰喷吐`, 0.9);
+      } else {
+        this.skillT = 1.0;
+      }
       return true;
     }
 

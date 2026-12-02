@@ -552,6 +552,11 @@ html, body {
 .boss-bar[data-kind="warden"]   { --bk: 89, 240, 192; }
 .boss-bar[data-kind="twin"]     { --bk: 179, 136, 255; }
 .boss-bar[data-kind="terminus"] { --bk: 255, 59, 107; }
+/* r76 新 boss：磁暴紫 / 炙焰黄 / 重锤钢灰 / 巢母品红（与 bosskit core 同色） */
+.boss-bar[data-kind="railgun"]  { --bk: 155, 123, 255; }
+.boss-bar[data-kind="flamer"]   { --bk: 255, 210, 58; }
+.boss-bar[data-kind="howell"]   { --bk: 125, 138, 153; }
+.boss-bar[data-kind="carrier"]  { --bk: 255, 59, 107; }
 
 .boss-bar[data-kind] {
   border-color: rgba(var(--bk), .35);
