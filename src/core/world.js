@@ -113,7 +113,10 @@ export const ENEMY_TYPES = {
   gunner: { hp: 1, speed: 1, radius: 1.45, damage: 5, range: 26, fireCd: [2.0, 3.6], bulletSpeed: 42, score: 10, scale: 1 },
   charger: { hp: 0.5, speed: 1.25, radius: 1.35, damage: 12, range: 4, selfDestruct: 4.6, score: 12, scale: 0.85 },
   elite: { hp: 4, speed: 0.85, radius: 1.65, damage: 8, range: 30, fireCd: [1.5, 2.6], bulletSpeed: 48, score: 40, scale: 1.18 },
-  drone: { hp: 0.3, speed: 2.2, radius: 0.9, damage: 7, range: 3.5, selfDestruct: 3.5, score: 14, scale: 0.62 },
+  // r79：体型 0.62 → 1.30。四旋翼本体外接圆直径 1.14 m（DroneMesh 的 BODY/ROTOR），
+  // 乘 0.62 之后屏幕直径只有 0.71 m —— 玩家坦克半径 1.9 m，无人机不到坦克的 1/5，
+  // 在俯视角下就是"一颗会动的像素"，看不清也打不准。1.30 之后约 1.48 m。
+  drone: { hp: 0.3, speed: 2.2, radius: 0.9, damage: 7, range: 3.5, selfDestruct: 3.5, score: 14, scale: 1.3 },
   // 总表 r76：炮台体型 0.95 → 1.25（外观同步改为永固工事，不再是坦克）
   turret: { hp: 2.2, speed: 0, radius: 1.3, damage: 9, range: 46, fireCd: [2.4, 3.2], bulletSpeed: 55, score: 25, scale: 1.25, static: true },
   // 补给车：治疗量必须按**百分比**，不能按固定值。
@@ -151,7 +154,8 @@ export const ENEMY_TYPES = {
   boss_carrier: { hp: 30, speed: 8.2, radius: 2.8, damage: 7, range: 30, fireCd: [1.6, 2.6], bulletSpeed: 62, score: 500, scale: 1.9, boss: true },
   // 导弹无人机：巢母的护卫。血量系数取 0.12（×(55+波次×14)），W30 约 57 点——
   // 一两发就掉，"拦截"必须是轻快的小活，不是第二个血条。
-  mdrone: { hp: 0.12, speed: 5, radius: 0.8, damage: 0, range: 34, fireCd: [3.5, 4.5], bulletSpeed: 26, score: 15, scale: 0.75 },
+  // r79：体型 0.75 → 1.40（约 1.87 倍），和自爆无人机同步放大，否则拦截时看不见目标。
+  mdrone: { hp: 0.12, speed: 5, radius: 0.8, damage: 0, range: 34, fireCd: [3.5, 4.5], bulletSpeed: 26, score: 15, scale: 1.4 },
 };
 
 /**

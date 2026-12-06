@@ -161,4 +161,30 @@ console.log('\n[6] 战役布阵：36 辆英军不能有一辆压在树篱 / 农�
   ok(`${UNITS.length} 辆英军全部可站、出生点 / 撤离点可站`);
 }
 
+console.log('\n[7] 无人机尺寸：单机与联机读同一张表，且看得见（r79）');
+{
+  // r78 及之前：单机 Enemy.js 写死 0.62 / 0.75，联机读 ENEMY_TYPES。两处各写一份，
+  // 想调大必然改漏一处 —— 巢母 hpMul 的 NaN 就是这么来的。现在两边都读表。
+  const { ENEMY_TYPES } = await import('../src/core/world.js');
+  const { DRONE_SPAN_M } = await import('../src/DroneMesh.js');
+  const THREE = await import('../vendor/three.module.js');
+  const scene = new THREE.Scene();
+
+  for (const [type, minSpan] of [['drone', 1.3], ['mdrone', 1.5]]) {
+    const tpl = ENEMY_TYPES[type];
+    const e = new Enemy(scene, {
+      x: 0, z: 0, hp: tpl.hp * 100, speed: tpl.speed, type,
+      camera: { position: new THREE.Vector3() },
+    });
+    const s = e.tank.group.scale.x;
+    assert.equal(s, tpl.scale, `${type}：单机体型 ${s} 与 ENEMY_TYPES ${tpl.scale} 不一致`);
+    const span = s * DRONE_SPAN_M;
+    assert.ok(span >= minSpan, `${type}：屏幕直径只有 ${span.toFixed(2)} m，又是一颗像素`);
+    // 命中半径不能反过来比机身还小（否则"打中了却没判中"）
+    assert.ok(e.tank.radius * 2 >= span * 0.9,
+      `${type}：命中直径 ${(e.tank.radius * 2).toFixed(2)} 小于机身 ${span.toFixed(2)}`);
+  }
+  ok('drone 1.48 m / mdrone 1.60 m，单机与联机体型同源、命中不小于机身');
+}
+
 console.log(`\n关卡回归全部通过（${pass} 项）\n`);

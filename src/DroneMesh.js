@@ -21,6 +21,13 @@ import * as THREE from '../vendor/three.module.js';
 
 // ---------- 几何（模块级共享） ----------
 
+/**
+ * 本体外接圆直径（米，scale = 1 时）：
+ *   桨位最外 0.37 + 桨叶半长 0.20 = 0.57，直径 ≈ 1.14。
+ * 实际屏幕尺寸 = 本值 × group.scale（Enemy/coop 从 ENEMY_TYPES[type].scale 取，r79 起 1.30 / 1.40）。
+ */
+export const DRONE_SPAN_M = 1.14;
+
 /** 把若干 [geometry, x, y, z, ry] 合并成一个 BufferGeometry（与 Tank.mergeParts 同思路） */
 function mergeParts(entries) {
   const pos = [];
@@ -234,13 +241,14 @@ export class DroneMesh {
   /** 服务端快照直接设朝向 */
   setAim(yaw) { this.turretYaw = yaw; this.group.rotation.y = yaw; }
 
-  /** 机头前缘：追踪弹的出生点 */
+  /** 机头前缘：追踪弹的出生点（0.45 m 是本体半宽，要跟着 group.scale 一起放大） */
   muzzleWorld(out) {
     const y = this.group.rotation.y;
+    const d = 0.45 * (this.group.scale.x || 1);
     return out.set(
-      this.group.position.x + Math.sin(y) * 0.45,
+      this.group.position.x + Math.sin(y) * d,
       this.group.position.y,
-      this.group.position.z + Math.cos(y) * 0.45,
+      this.group.position.z + Math.cos(y) * d,
     );
   }
 

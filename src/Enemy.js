@@ -67,9 +67,12 @@ export class Enemy {
     // 巢母的导弹无人机（r76）：悬停、可击落、发射追踪弹
     const mdrone = type === 'mdrone';
 
+    // 无人机的体型/半径直接读 ENEMY_TYPES（联机同一张表）。
+    // 原来这里各写一份 0.62/0.75，调大时必然改漏其中一处——
+    // 巢母的 hpMul 就是"两处各写一份常量"踩出来的 NaN 事故。
     const scale = boss ? bossInfo.scale
-      : drone ? 0.62
-      : mdrone ? 0.75
+      : drone ? ENEMY_TYPES.drone.scale
+      : mdrone ? ENEMY_TYPES.mdrone.scale
       : turret ? 1.25
       : support ? 1.05
       : shield ? 1.12
@@ -110,8 +113,8 @@ export class Enemy {
         });
     this.tank.group.scale.setScalar(scale);
     this.tank.radius = boss ? bossInfo.radius
-      : drone ? 0.9
-      : mdrone ? 0.8
+      : drone ? ENEMY_TYPES.drone.radius
+      : mdrone ? ENEMY_TYPES.mdrone.radius
       : turret ? 1.3
       : support ? 1.5
       : shield ? 1.55
