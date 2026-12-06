@@ -24,7 +24,7 @@ import * as THREE from '../vendor/three.module.js';
 /**
  * 本体外接圆直径（米，scale = 1 时）：
  *   桨位最外 0.37 + 桨叶半长 0.20 = 0.57，直径 ≈ 1.14。
- * 实际屏幕尺寸 = 本值 × group.scale（Enemy/coop 从 ENEMY_TYPES[type].scale 取，r79 起 1.30 / 1.40）。
+ * 实际屏幕尺寸 = 本值 × group.scale（Enemy/coop 从 ENEMY_TYPES[type].scale 取，r80 起 1.75 / 1.80 → 2.00 / 2.05 米）。
  */
 export const DRONE_SPAN_M = 1.14;
 
@@ -191,7 +191,9 @@ export class DroneMesh {
     this.hp = hp;
     this.speed = speed;
     this.alive = true;
-    this.radius = variant === 'missile' ? 0.8 : 0.9;
+    // 默认值与 ENEMY_TYPES.drone/mdrone.radius 一致（r80：1.00 / 0.95），
+    // 联机 coop 构造时不传 radius，靠这里兜底 —— 两边不能各写一份。
+    this.radius = variant === 'missile' ? 0.95 : 1.0;
     this.onDamaged = null;
     this.dmgMul = 1;
     this.turretYaw = rotY ?? Math.PI * 2 * Math.random();

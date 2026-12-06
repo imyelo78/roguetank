@@ -161,7 +161,7 @@ console.log('\n[6] 战役布阵：36 辆英军不能有一辆压在树篱 / 农�
   ok(`${UNITS.length} 辆英军全部可站、出生点 / 撤离点可站`);
 }
 
-console.log('\n[7] 无人机尺寸：单机与联机读同一张表，且看得见（r79）');
+console.log('\n[7] 无人机尺寸：单机与联机读同一张表，且看得见（r79 起 1.75/1.80）');
 {
   // r78 及之前：单机 Enemy.js 写死 0.62 / 0.75，联机读 ENEMY_TYPES。两处各写一份，
   // 想调大必然改漏一处 —— 巢母 hpMul 的 NaN 就是这么来的。现在两边都读表。
@@ -170,7 +170,7 @@ console.log('\n[7] 无人机尺寸：单机与联机读同一张表，且看得�
   const THREE = await import('../vendor/three.module.js');
   const scene = new THREE.Scene();
 
-  for (const [type, minSpan] of [['drone', 1.3], ['mdrone', 1.5]]) {
+  for (const [type, minSpan] of [['drone', 1.95], ['mdrone', 2.0]]) {
     const tpl = ENEMY_TYPES[type];
     const e = new Enemy(scene, {
       x: 0, z: 0, hp: tpl.hp * 100, speed: tpl.speed, type,
@@ -184,7 +184,7 @@ console.log('\n[7] 无人机尺寸：单机与联机读同一张表，且看得�
     assert.ok(e.tank.radius * 2 >= span * 0.9,
       `${type}：命中直径 ${(e.tank.radius * 2).toFixed(2)} 小于机身 ${span.toFixed(2)}`);
   }
-  ok('drone 1.48 m / mdrone 1.60 m，单机与联机体型同源、命中不小于机身');
+  ok('drone 2.00 m / mdrone 2.05 m，单机与联机体型同源、命中不小于机身');
 }
 
 console.log(`\n关卡回归全部通过（${pass} 项）\n`);

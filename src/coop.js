@@ -497,6 +497,9 @@ export class CoopMode {
     }
     const scale = tpl.scale || 1;
     t.group.scale.setScalar(scale);
+    // 命中半径也跟表走：r80 把无人机放大到 2 米后，若半径还用 DroneMesh 的旧默认值，
+    // 机翼会被子弹穿过去而不判中（"打中了没反应"）。表是唯一真源。
+    if (tpl.radius) t.radius = tpl.radius;
     // 小地图按类型上色（boss 前缀会被识别成红色大点）
     t.minimapType = type;
 
