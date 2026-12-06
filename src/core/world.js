@@ -21,7 +21,7 @@ import {
   BOSS_META, BOSS_SKILLS, bossTypeForWave, pickLateBoss, bossHpFor, bossHpMul,
   rollAwakens, awakensForWave, skillCdMul, ZONE, stepZones, laserHits,
   resonancePull, bossStageFor, awakenMaskOf, awakenNamesOf, AWAKEN_NUM,
-  isAnchored,
+  isAnchored, bossClearsSummons,
 } from './bosskit.js';
 // 地表类型场：两端同源的速度系数（地形为空时完全退化成 1.0）
 import { buildTerrain, speedAt, presetK } from './terrain.js';
@@ -1882,9 +1882,10 @@ export class World {
       }
       this._pushEvent({ kind: 'kill', id: e.id, x: e.x, z: e.z, by: ownerId, boss: !!e.boss });
 
-      // 蜂巢倒下，召唤物一起散：否则玩家打完本体还要满地图清 9 只无人机，
+      // 巢类 Boss 倒下，召唤物一起散：否则玩家打完本体还要满地图清剩下的无人机，
       // 波次也永远清不到 0（enemiesLeft 卡住 → 选卡不弹 → 卡死）。
-      if (e.type === 'boss_hive') {
+      // r78：巢母（boss_carrier）同样会召蜂群与导弹无人机，以前只认蜂巢。
+      if (bossClearsSummons(e.type)) {
         for (const o of this.enemies) {
           if (o.alive && o.owner === e.id) {
             o.hp = 0;
@@ -1977,14 +1978,15 @@ export class World {
     // 否则第 6 波的兵会按第 1 波的墙来选落点，直接卡在墙里。
     const zoneChanged = this._enterZone(zoneIndexForWave(n));
     const bossWave = n % 3 === 0;   // r76：3 波一个 Boss（BOSS_EVERY）
-    const eliteWave = !bossWave && n % 3 === 1;   // r76：精英波插在 Boss 波后一格
+    // r78：n = 1 也满足 `n % 3 === 1`，会让第一波直接刷 2 只精英（0 张卡）。
+    const eliteWave = !bossWave && n > 1 && n % 3 === 1;   // 精英波插在 Boss 波后一格
     // 数量曲线（r42）：前 7 波不变；第 8 波起增速从 2.5/波 放缓到 1.4/波。
     // 后期波次的卡顿主要来自场上并发对象数（draw call / 实例数都随它涨），
     // 省下的数量按 5%/波 折成单体血量（封顶 +30%），总血量基本持平——
     // 打起来的节奏不变，但同屏坦克少了 20~30%。
     const base = (n <= 7
       ? 2 + n * 2 + Math.min(6, Math.floor(n / 2))
-      : Math.round(19 + (n - 7) * 1.4)) - (n % 3 === 1 ? 2 : 0);
+      : Math.round(19 + (n - 7) * 1.4)) - (eliteWave ? 2 : 0);
     const hpBoost = n <= 7 ? 1 : 1 + Math.min(0.30, (n - 7) * 0.05);
     const count = Math.round(base * this.scale.countMul);
     // hpBoost 只作用于小兵：Boss 本身就是单体，加血不影响性能只延长战斗

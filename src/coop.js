@@ -1151,13 +1151,18 @@ export class CoopMode {
       t.setAim(e.turretYaw);
       if (etype === 'boss_warden') {
         const len = BOSS_SKILLS.laser.len;
-        beams.push({ x: e.x, z: e.z, yaw: e.turretYaw, len });
-        beams.push({ x: e.x, z: e.z, yaw: e.turretYaw + Math.PI, len });
+        const width = BOSS_SKILLS.laser.halfWidth * 2;
+        const color = BOSS_META.boss_warden.core;
+        beams.push({ x: e.x, z: e.z, yaw: e.turretYaw, len, width, color });
+        beams.push({ x: e.x, z: e.z, yaw: e.turretYaw + Math.PI, len, width, color });
       }
       // ---- r76：新 boss 的持续表现（方向都读快照 turretYaw，与服务端判定同源）----
       if (etype === 'boss_railgun' && this._railBeams?.get(e.id) > nowS) {
         // 磁暴灼烧光束：bossRail 事件登记的到期时间内，走 BeamVisual（单束）
-        beams.push({ x: e.x, z: e.z, yaw: e.turretYaw, len: BOSS_SKILLS.railgun.len });
+        beams.push({
+          x: e.x, z: e.z, yaw: e.turretYaw, len: BOSS_SKILLS.railgun.len,
+          width: BOSS_SKILLS.railgun.halfWidth * 2, color: BOSS_META.boss_railgun.core,
+        });
       }
       if (etype === 'boss_flamer' && this._flamers?.get(e.id) > nowS) {
         // 炙焰锥面火粒子：方向已冻结（服务端起手预警结束时锁死），
@@ -1707,7 +1712,7 @@ export class CoopMode {
   }
 
   /**
-   * 换战区：重建地表 + 掩体 + 导航。每 5 波一次，由服务端的 wave 事件驱动。
+   * 换战区：重建地表 + 掩体 + 导航。每 3 波一次（r78 与 BOSS_EVERY 对齐），由服务端的 wave 事件驱动。
    *
    * 服务端已经把新布局的坐标发下来了（boxes），这里**不自己生成布局**，
    * 只重建地表（seed 是纯函数，两端必然一致）与派生物（小地图、导航网格）。

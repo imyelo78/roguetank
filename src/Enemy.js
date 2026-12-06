@@ -889,7 +889,12 @@ export class Enemy {
     this.abilityT -= dt;
     if (this.abilityT <= 0) {
       this.abilityT = this.enraged ? 6.5 : 9;
-      if (!breaker) {
+      // 折射风暴是棱镜的专属技能。
+      // r78 之前这里写的是 `if (!breaker)`——r33 的遗留判据，含义是"除了破城者
+      // 之外都放"，于是磁暴/炙焰/重锤/蜂巢…每 9 秒都会甩一圈棱镜的弹幕，
+      // HUD 还打着"磁暴 · 折射风暴"（技能名与 Boss 完全不搭），
+      // 而联机端从来只有棱镜点射。两头都对不上，现在按 bossKind 白名单。
+      if (this.bossKind === 'prism') {
         this.castKind = 'ring';
         this.castT = 0.95;
         ctx.hud.showMessage(`${this.bossName} · 折射风暴`, 1.15);
@@ -933,6 +938,12 @@ export class Enemy {
   _updateBossSkill(dt, ctx, dist, dx, dz) {
     const SKILL = BOSS_SKILLS;
     const kind = this.bossKind;
+    // r77 修复：磁暴/炙焰两条分支写的是裸 `tank.xxx`，但这个函数里从来没有
+    // 这个名字（`const tank = this.tank` 只在 _updateBoss / _updateNormal 的作用域里）。
+    // 结果是磁暴一进蓄能就抛 ReferenceError，异常从 update() 一路抛到 rAF 回调，
+    // 循环末尾的 requestAnimationFrame 没机会执行 —— 画面彻底卡死，只能刷新页面。
+    // 联机不受影响：那边是服务端 core/world.js，写法一直是 e.turretYaw。
+    const tank = this.tank;
 
     // 觉醒"再生"：每秒回 0.5% 最大血量（联机同参数，见 AWAKEN_NUM）
     if (this.regen && this.tank.hp < this.tank.maxHp) {
@@ -1462,10 +1473,13 @@ export class Enemy {
         this.skillT = this.enraged ? SKILL.railgun.enragedCd : SKILL.railgun.cd;
         ctx.effects.warn(p, 3, SKILL.railgun.charge, this.coreColor);
         ctx.hud.showMessage(`${this.bossName} · 蓄能`, 1.1);
-      } else {
-        this.skillT = 1.0;   // 没视线：稍后再试，别空转冷却
+        return true;
       }
-      return true;
+      // 没视线：这一帧不接管，交回普通 AI（继续走位/开炮）。
+      // r77：原来这里也 `return true`，等于"看不见玩家就原地站桩"——
+      // 玩家躲到建筑背后就能站着把它打死。联机版一直是 return false。
+      this.skillT = 1.0;
+      return false;
     }
 
     if (kind === 'flamer') {
@@ -1476,10 +1490,11 @@ export class Enemy {
         this.castDur = this.castT;
         this.skillT = this.enraged ? SKILL.flame.enragedCd : SKILL.flame.cd;
         ctx.hud.showMessage(`${this.bossName} · 烈焰喷吐`, 0.9);
-      } else {
-        this.skillT = 1.0;
+        return true;
       }
-      return true;
+      // 没视线 / 不在射程：交回普通 AI（联机版同一条分支也是 return false）
+      this.skillT = 1.0;
+      return false;
     }
 
     return false;

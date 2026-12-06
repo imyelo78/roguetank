@@ -543,6 +543,7 @@ html, body {
   transition: width .12s linear;
 }
 /* [6] Boss 主题色（r46）：每个 kind 一个 RGB 三元组，下面四条规则共用。 */
+.boss-bar[data-kind="breaker"]  { --bk: 255, 106, 42; }  /* r77：W3 破城者漏了，血条落回默认色 */
 .boss-bar[data-kind="prism"]    { --bk: 56, 216, 255; }
 .boss-bar[data-kind="wraith"]   { --bk: 155, 123, 255; }
 .boss-bar[data-kind="blitz"]    { --bk: 255, 210, 58; }

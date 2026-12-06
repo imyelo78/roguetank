@@ -25,7 +25,8 @@ import { BATTLE, PLAYER_START as BATTLE_START, ROADS as BATTLE_ROADS,
   buildVillersBoxes, UNITS as BATTLE_UNITS, OBJECTIVE as BATTLE_OBJECTIVE,
   TOWN_CENTER, EXTRACTION, difficultyById } from './core/villers.js';
 import { BOSS_META, BOSS_SKILLS, bossTypeForWave, pickLateBoss, bossHpFor, ZONE, stepZones,
-  stageBarRatio, rollAwakens, AWAKEN_NUM, awakenNamesOf, isAnchored } from './core/bosskit.js';
+  stageBarRatio, rollAwakens, AWAKEN_NUM, awakenNamesOf, isAnchored,
+  bossClearsSummons } from './core/bosskit.js';
 import { ZoneVisual, BeamVisual } from './zone-visual.js';
 import { makeCrate } from './crate-visual.js';
 import { createNav } from './nav.js';
@@ -716,11 +717,11 @@ export class Game {
   }
 
   /**
-   * 进入战区：换地形 + 换掩体 + 重建导航。每 5 波一次。
+   * 进入战区：换地形 + 换掩体 + 重建导航。每 3 波一次。
    *
-   * 为什么是 5 波而不是每波：5 波正好是一个 Boss 周期，玩家有时间在新地图上
-   * 建立空间记忆（哪条路能绕后、哪块石头能挡弹），第 5 波再用这套记忆打
-   * 该战区的 Boss。每波都换等于没有地图——玩家只会觉得晕，不会觉得新鲜。
+   * 为什么是 3 波而不是每波：3 波正好是一个 Boss 周期（BOSS_EVERY），玩家有时间
+   * 在新地图上建立空间记忆（哪条路能绕后、哪块石头能挡弹），第 3 波再用这套
+   * 记忆打该战区的 Boss。每波都换等于没有地图——玩家只会觉得晕，不会觉得新鲜。
    *
    * 顺序不能动：先换地形与碰撞表，再挪玩家。反过来的话，玩家是按旧地图
    * 找的空地，新墙可能正好压在他身上。
@@ -735,7 +736,7 @@ export class Game {
     this._applyLayout(zseed, zone);
 
     // 玩家可能正好站在新墙里。这是换图最经典的事故：
-    // "更新完一进第 6 波，车就卡在墙里动不了"，而且只在换图那一帧出现。
+    // "更新完一进第 4 波，车就卡在墙里动不了"，而且只在换图那一帧出现。
     const p = this.player.group.position;
     if (this.world.blocked(p.x, p.z, 1.9)) {
       const spot = this._findFreeSpot(p.x, p.z, 2.2);
@@ -1144,17 +1145,24 @@ export class Game {
 
   startWave(n) {
     this.wave = n;
-    // 每 5 波换一个战区。必须放在生成敌人之前——新一波的落点判定
-    // 用的是碰撞表，晚一步就会出现"第 6 波的兵生成在第 1 波的墙里"。
+    // 每 3 波换一个战区（r78：与 BOSS_EVERY 对齐）。必须放在生成敌人之前——
+    // 新一波的落点判定用的是碰撞表，晚一步就会出现"第 4 波的兵生成在第 1 波的墙里"。
     this._enterZone(zoneForWave(n));
     const bossWave = n % 3 === 0;   // r76：3 波一个 Boss（BOSS_EVERY）
-    const eliteWave = !bossWave && n % 3 === 1;   // r76：精英波插在 Boss 波后一格
+    // 精英波插在 Boss 波后一格（W4 / W7 / W10…）。
+    // r78：`n % 3 === 1` 在第 1 波也成立，于是开局第一波就是
+    // 「2 精英 + 2 枪手 + 1 冲锋兵」——那是第 4 波的强度，玩家 0 张卡。
+    // 把 n = 1 排除掉，开局回到纯枪手。
+    const eliteWave = !bossWave && n > 1 && n % 3 === 1;
     // 战场扩大到 200×200 后，每波追加少量敌人，避免密度被摊薄。
     // r42：前 7 波不变；第 8 波起增速放缓（2.5/波 → 1.4/波），
     // 省下的数量折成单体血量（5%/波，封顶 +30%）——与联机 (core/world.js) 同一条曲线。
+    // 精英波用 2 只精英替换掉 2 辆普通兵（数量减 2 是给精英腾预算）。
+    // r78：这里的判据必须跟 eliteWave 走——写成 `n % 3 === 1` 会让
+    // 本来就不是精英波的第 1 波也少刷 2 辆，开局只剩 2 枪手 + 1 冲锋兵。
     const base = (n <= 7
       ? 2 + n * 2 + Math.min(6, Math.floor(n / 2))
-      : Math.round(19 + (n - 7) * 1.4)) - (n % 3 === 1 ? 2 : 0);
+      : Math.round(19 + (n - 7) * 1.4)) - (eliteWave ? 2 : 0);
     const hpBoost = n <= 7 ? 1 : 1 + Math.min(0.30, (n - 7) * 0.05);
     const count = base;
     const hp = Math.round((55 + n * 14) * hpBoost);
@@ -1598,13 +1606,20 @@ export class Game {
       if (e.bossKind === 'warden' && e.laserYaw !== undefined) {
         const p = e.position;
         const len = BOSS_SKILLS.laser.len;
-        list.push({ x: p.x, z: p.z, yaw: e.laserYaw, len });
-        list.push({ x: p.x, z: p.z, yaw: e.laserYaw + Math.PI, len });
+        // 宽 / 色都取判定参数与 bosskit 的核心色：画得跟判定一样宽，
+        // 玩家才知道"站在哪条线上会掉血"。
+        const width = BOSS_SKILLS.laser.halfWidth * 2;
+        const color = BOSS_META.boss_warden.core;
+        list.push({ x: p.x, z: p.z, yaw: e.laserYaw, len, width, color });
+        list.push({ x: p.x, z: p.z, yaw: e.laserYaw + Math.PI, len, width, color });
       }
       // 磁暴（r76）：只有灼烧阶段画射线（蓄能期的预警线走瞄准线特效）
       if (e.bossKind === 'railgun' && e.castKind === 'railBeam' && e.railYaw !== undefined) {
         const p = e.position;
-        list.push({ x: p.x, z: p.z, yaw: e.railYaw, len: BOSS_SKILLS.railgun.len });
+        list.push({
+          x: p.x, z: p.z, yaw: e.railYaw, len: BOSS_SKILLS.railgun.len,
+          width: BOSS_SKILLS.railgun.halfWidth * 2, color: e.coreColor,
+        });
       }
     }
     this.beamVis.sync(list);
@@ -2103,12 +2118,15 @@ export class Game {
     }
 
     if (enemy.isBoss) {
-      // 蜂巢倒下，召唤物一起散（与联机同一处理）：否则玩家要满地图清剩下的
+      // 巢类 Boss 倒下，召唤物一起散（与联机同一处理）：否则玩家要满地图清剩下的
       // 无人机，波次永远清不到 0，选卡不弹 → 卡死。
-      if (enemy.bossKind === 'hive') {
+      // r78：巢母（carrier）同样会召蜂群与导弹无人机，以前只清了蜂巢——
+      // 巢母一死，3 只护卫留在场上继续发射追踪弹，而清波判据是
+      // `enemies.length === 0`，第 30 波就再也推不下去了。
+      if (bossClearsSummons(enemy.bossKind)) {
         for (const o of this.enemies.slice()) {
           if (o.summoner !== enemy) continue;
-          this.effects.explosion(o.position.clone().setY(1), 0xc06bd8, 8, 0.7);
+          this.effects.explosion(o.position.clone().setY(1), enemy.coreColor || 0xc06bd8, 8, 0.7);
           this.scene.remove(o.tank.group);
           this.enemies.splice(this.enemies.indexOf(o), 1);
         }
@@ -2455,8 +2473,11 @@ export class Game {
     for (let i = this.pending.length - 1; i >= 0; i--) {
       this.pending[i].t -= dt;
       if (this.pending[i].t <= 0) {
-        const { hp, speed, type, awaken } = this.pending[i];
-        this._beginSpawn(hp, speed, type, undefined, awaken);
+        // warn 必须透传：startWave 给 Boss 排的是 1.5s、精英 1.1s、炮台 1.4s，
+        // 以前只解构了 hp/speed/type/awaken，`warn` 被丢掉后一律走 0.8s 默认值——
+        // Boss 的落地预警比设计短了将近一半，玩家还在读上一波就挨了第一发。
+        const { hp, speed, type, awaken, warn } = this.pending[i];
+        this._beginSpawn(hp, speed, type, warn, awaken);
         this.pending.splice(i, 1);
       }
     }
@@ -3017,9 +3038,19 @@ export class Game {
     this.hud.setReload(1);
     this.hud.setBest(this.best);
     const clock = new THREE.Clock();
+    // r77：单帧异常不再终结整局。
+    // 磁暴那个 ReferenceError 的现场是：update() 抛出 → 这一帧的
+    // requestAnimationFrame(loop) 没执行 → 之后再没有下一帧，画面永久定格，
+    // 玩家只能刷新。哪怕以后还有别的漏改变量，也应该"这一帧画错、下一帧继续"。
+    // 前 3 次打进控制台，之后静默——每帧刷屏会把真正的首条错误冲没。
+    let loopErrs = 0;
     const loop = () => {
       const dt = Math.min(clock.getDelta(), 0.05);
-      this.update(dt);
+      try {
+        this.update(dt);
+      } catch (err) {
+        if (loopErrs < 3) { loopErrs++; console.error('[update] 帧异常（已兜住，游戏继续）', err); }
+      }
       requestAnimationFrame(loop);
     };
     requestAnimationFrame(loop);

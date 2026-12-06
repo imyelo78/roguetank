@@ -261,6 +261,13 @@ export const BOSS_SKILLS = {
   swarm: { cd: 6.5, count: 4, cap: 8 },
   missileDrone: {
     cd: 11, cap: 3,
+    // 护卫血量系数：hp = (55 + 波次 × 14) × hpMul，W30 约 57 点。
+    // 与 core/world.js 的 ENEMY_TYPES.mdrone.hp 是同一个值——
+    // r76 起两端都写 `SK.missileDrone.hpMul`，但这个字段从来没定义过：
+    // 单机 spawnMDrone 拿到 NaN 血，敌方 HP 变成 NaN 后永远打不死
+    // （takeDamage 的 NaN <= 0 为 false），巢母的护盾再也破不掉、
+    // 死亡后残留的护卫也清不掉，第 30 波直接卡住不结算。
+    hpMul: 0.12,
     hoverR: 14,           // 悬停环半径（绕巢母转圈）
     fireCd: 4,            // 每架发射追踪弹的间隔
     missile: {
@@ -302,6 +309,21 @@ export const BOSS_SKILLS = {
  * 不另开字段（另开字段就会出现"服务端清了、客户端没清"的粘贴性失步）。
  */
 export const isAnchored = (e) => !!e && e.castKind === 'stun';
+
+/**
+ * 这个 Boss 倒下时，它的召唤物要不要一起清掉。
+ *
+ * 蜂巢（hive）与巢母（carrier）都会持续往场上放单位；如果只杀本体，
+ * 残留的召唤物会一直占着 `enemies.length`，波次清不到 0，
+ * 选卡面板永远不弹——玩家只能刷新页面。两端必须读同一条判据，
+ * 否则会出现"单机清得掉、联机卡死"这种只有一种模式能复现的 bug。
+ *
+ * @param {string} kindOrType  bossKind（'hive'）或实体 type（'boss_hive'）
+ */
+export const bossClearsSummons = (kindOrType) => {
+  const s = String(kindOrType || '');
+  return s === 'hive' || s === 'carrier' || s === 'boss_hive' || s === 'boss_carrier';
+};
 
 /** 第 n 波的目标时长（秒）。血量由它反推，而不是直接给一个血数字。
  *  r76：Boss 改 3 波一个，锚点从 5..50 重映射到 3..30——

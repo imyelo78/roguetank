@@ -1,10 +1,11 @@
-// 战区（每 5 波换一张图）回归测试。
+// 战区（每 3 波换一张图）回归测试。
 //
-// 钉住三件事：
-//   1. 波次 → 战区的映射：1~5 第一战区、6 起换、55 波后循环回第一个
-//   2. 任何战区、任何种子，都不能把出生点压住 —— 这是换图最经典的事故
-//      （"更新完一进第 6 波车就卡在墙里"），而且只在换图那一帧出现
-//   3. 每个战区都有可走的中央区域，且掩体数量在合理区间
+// 钉住四件事：
+//   1. 波次 → 战区的映射：1~3 第一战区、4 起换、31 波后循环回第一个
+//   2. 每个战区的 Boss 与 bosskit.BOSS_ORDER 严格对齐（r78 重排的核心）
+//   3. 任何战区、任何种子，都不能把出生点压住 —— 这是换图最经典的事故
+//      （"更新完一进第 4 波车就卡在墙里"），而且只在换图那一帧出现
+//   4. 每个战区都有可走的中央区域，且掩体数量在合理区间
 //
 // 为什么用多个种子：战区的骨架是手写的，但坐标扰动来自种子。
 // 只测一个种子，等于只验了一套扰动——真实开局每次种子都不同。
@@ -12,6 +13,7 @@ import assert from 'node:assert/strict';
 import {
   ZONES, zoneForWave, zoneIndexForWave, layoutOptsFor, terrainOptsFor, WAVES_PER_ZONE,
 } from '../src/core/zones.js';
+import { BOSS_ORDER, BOSS_EVERY, bossTypeForWave, BOSS_META } from '../src/core/bosskit.js';
 import {
   generateBoxes, blockedAt, resolveMultiSpawns, PLAYER_START, SPAWNS, HALF,
 } from '../src/core/levelgen.js';
@@ -23,22 +25,51 @@ function ok(msg) { pass++; console.log(`  ✓ ${msg}`); }
 
 // ---- 1) 波次映射 ----
 {
-  assert.equal(WAVES_PER_ZONE, 5);
+  assert.equal(WAVES_PER_ZONE, 3, 'r78：Boss 每 3 波一个，战区必须同步');
+  assert.equal(WAVES_PER_ZONE, BOSS_EVERY, 'WAVES_PER_ZONE 与 BOSS_EVERY 不一致 = Boss 会落进错的地形');
   assert.equal(ZONES.length, 10, '一轮 10 个战区，正好对上 10 个 Boss');
   assert.equal(zoneForWave(1).id, 0);
-  assert.equal(zoneForWave(5).id, 0);
+  assert.equal(zoneForWave(3).id, 0);
+  assert.equal(zoneForWave(4).id, 1);
   assert.equal(zoneForWave(6).id, 1);
-  assert.equal(zoneForWave(10).id, 1);
-  assert.equal(zoneForWave(50).id, 9);
-  // 55 波之后循环：无限模式必须有图可换
-  assert.equal(zoneForWave(51).id, 0);
-  assert.equal(zoneForWave(55).id, 0);
-  assert.equal(zoneForWave(56).id, 1);
+  assert.equal(zoneForWave(30).id, 9);
+  // 31 波之后循环：无限模式必须有图可换
+  assert.equal(zoneForWave(31).id, 0);
+  assert.equal(zoneForWave(33).id, 0);
+  assert.equal(zoneForWave(34).id, 1);
 
   for (let n = 1; n <= 60; n++) {
     assert.equal(zoneIndexForWave(n), Math.floor((n - 1) / WAVES_PER_ZONE) % ZONES.length, `第 ${n} 波`);
   }
-  ok('波次 → 战区映射（1~60 波，55 波后循环）');
+  ok('波次 → 战区映射（1~60 波，31 波后循环）');
+}
+
+// ---- 1b) 战区 ↔ Boss 严格对齐 ----
+//
+// 这是 r78 重排的唯一目的：每个布局只服务它那一个 Boss。
+// 只要有一处错位，机制就会失效（哨戒的光束被墙挡、磁暴没东西断视线）。
+{
+  assert.equal(BOSS_ORDER.length, ZONES.length, 'Boss 数量必须和战区数量一致');
+  for (let k = 0; k < ZONES.length; k++) {
+    const wave = (k + 1) * BOSS_EVERY;          // W3 / W6 / … / W30
+    const type = bossTypeForWave(wave);
+    assert.equal(type, BOSS_ORDER[k], `W${wave} 的 Boss 与 BOSS_ORDER[${k}] 不一致`);
+    const meta = BOSS_META[type];
+    assert.ok(meta, `W${wave} 的 Boss ${type} 没有档案`);
+    assert.equal(
+      ZONES[k].boss, meta.name,
+      `W${wave}（${meta.name}）落在战区「${ZONES[k].name}」，表里写的是「${ZONES[k].boss}」`,
+    );
+    // Boss 波必须正好是战区的最后一波，才叫"这个战区的主场"
+    assert.equal(zoneForWave(wave).id, k, `W${wave} 不在战区 #${k}`);
+    assert.equal(zoneForWave(wave - BOSS_EVERY + 1).id, k, `W${wave - BOSS_EVERY + 1} 不属于同一战区`);
+  }
+  // 机制与地形的耦合关系（改布局时这里会先响）
+  assert.equal(zoneForWave(9).layout, 'dense', '磁暴（W9）需要密集掩体来断视线');
+  assert.equal(zoneForWave(12).layout, 'open', '炙焰（W12）需要开阔地保持距离');
+  assert.equal(zoneForWave(24).layout, 'arena', '哨戒（W24）的旋转光束不能被遮挡');
+  assert.equal(zoneForWave(30).layout, 'cross', '巢母（W30）需要分区战场');
+  ok('10 个战区的 Boss 与 BOSS_ORDER 逐一对齐（W3~W30）');
 }
 
 // ---- 2) 出生点保护 ----

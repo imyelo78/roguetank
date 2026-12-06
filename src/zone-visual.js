@@ -180,33 +180,56 @@ export class BeamVisual {
     // 两层：宽而暗的辉光 + 窄而亮的核心。
     // 只画一层的话，光带在暗地面上是一块均匀的色块，看不出"这是一道光"，
     // 也判断不出中心线在哪——而判定恰恰是按横向偏移 1.35 米算的。
-    this.matGlow = new THREE.MeshBasicMaterial({
-      color: BEAM_COLOR, transparent: true, opacity: 0.26,
-      blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide,
-    });
-    this.matCore = new THREE.MeshBasicMaterial({
-      color: 0xd8fff4, transparent: true, opacity: 0.72,
-      blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide,
-    });
+    //
+    // 材质按颜色缓存：哨戒是青绿、磁暴是紫（BOSS_META.core），
+    // r78 之前两类光束共用一份绿色材质，磁暴的电磁射线长得跟哨戒一模一样。
+    this.mats = new Map();
   }
 
-  /** @param {{x:number,z:number,yaw:number,len:number}[]} beams */
+  /** 取一组材质（辉光 / 核心），按颜色缓存 */
+  _matFor(color) {
+    let pair = this.mats.get(color);
+    if (!pair) {
+      pair = {
+        glow: new THREE.MeshBasicMaterial({
+          color, transparent: true, opacity: 0.26,
+          blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide,
+        }),
+        core: new THREE.MeshBasicMaterial({
+          // 核心层向白偏一点：纯色叠加上去会糊成一条同色亮带
+          color: new THREE.Color(color).lerp(new THREE.Color(0xffffff), 0.62),
+          transparent: true, opacity: 0.72,
+          blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide,
+        }),
+      };
+      this.mats.set(color, pair);
+    }
+    return pair;
+  }
+
+  /** @param {{x:number,z:number,yaw:number,len:number,color?:number,width?:number}[]} beams */
   sync(beams) {
     const list = beams || [];
     for (let i = 0; i < list.length; i++) {
       const b = list[i];
+      const color = b.color ?? BEAM_COLOR;
+      // width = 判定宽度的 1:1 映射（见各 boss 的 halfWidth × 2），
+      // 画得比判定宽 = 玩家以为站出去了一点其实还在掉血。
+      const width = b.width ?? BEAM_WIDTH;
+      const pair = this._matFor(color);
       for (let layer = 0; layer < 2; layer++) {
         const k = i * 2 + layer;
         let mesh = this.pool[k];
         if (!mesh) {
-          mesh = new THREE.Mesh(BEAM_GEO, layer === 0 ? this.matGlow : this.matCore);
+          mesh = new THREE.Mesh(BEAM_GEO, layer === 0 ? pair.glow : pair.core);
           mesh.renderOrder = 3;
           this.scene.add(mesh);
           this.pool[k] = mesh;
         }
+        mesh.material = layer === 0 ? pair.glow : pair.core;
         mesh.visible = true;
         mesh.rotation.y = b.yaw;
-        mesh.scale.set(layer === 0 ? BEAM_WIDTH : BEAM_WIDTH * 0.28, 1, b.len);
+        mesh.scale.set(layer === 0 ? width : width * 0.28, 1, b.len);
         mesh.position.set(
           b.x + Math.sin(b.yaw) * b.len * 0.5,
           layer === 0 ? 0.14 : 0.15,
@@ -224,7 +247,10 @@ export class BeamVisual {
   dispose() {
     for (const m of this.pool) this.scene.remove(m);
     this.pool.length = 0;
-    this.matGlow.dispose();
-    this.matCore.dispose();
+    for (const pair of this.mats.values()) {
+      pair.glow.dispose();
+      pair.core.dispose();
+    }
+    this.mats.clear();
   }
 }

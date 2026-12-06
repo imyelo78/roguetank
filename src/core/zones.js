@@ -1,7 +1,10 @@
-// 战区表：每 5 波一个战区，一轮 10 个，正好对上 10 个 Boss。
+// 战区表：每 3 波一个战区，一轮 10 个，正好对上 10 个 Boss（BOSS_EVERY = 3）。
 //
 // 设计约束（和 bosskit 一样，这里是纯数据，不 import three）：
-//   1. 战区 = "这一轮 5 波的地形与掩体风格"，第 5 波就是该战区 Boss 的主场
+//   1. 战区 = "这一轮 3 波的地形与掩体风格"，第 3 波就是该战区 Boss 的主场
+//      （r78 前是 5 波/战区，而 Boss 已改成 3 波一个 → 10 个战区里有 4 个
+//       会让 Boss 落进完全不对的地形：W24 哨戒的旋转光束被废墟挡住、
+//       W9 磁暴站在开阔镜湖里没东西断视线。详见 docs/boss-plan.md）
 //   2. 布局要为 Boss 的机制服务，而不是随机撒墙：
 //      - 哨戒的旋转光束需要开阔，否则光束被墙挡住、机制直接失效
 //      - 铁壁要绕后，所以给巷战布局（多掩体、多转角）
@@ -15,7 +18,7 @@
 
 import { T_SAND, T_SNOW, T_SWAMP } from './terrain.js';
 
-export const WAVES_PER_ZONE = 5;
+export const WAVES_PER_ZONE = 3;
 
 /**
  * 战区种子：在"这一局的地形种子"上混入战区号。
@@ -186,7 +189,11 @@ const LAYOUTS = {
   cross:    { fixed: FIX_CROSS,    random: 14, minGap: 12 },
 };
 
-// ---- 十个战区（顺序即 Boss 轮换顺序）----
+// ---- 十个战区（顺序即 Boss 轮换顺序，一波一个战区：W3 破城者 … W30 巢母）----
+//
+// r78 重排要点：战区不再按"关卡名"排，而是按 Boss 的机制需求排。
+// 每个布局只服务它这一个 Boss，所以顺序必须和 BOSS_ORDER 完全一致：
+// W(3k) 的 Boss 落在 ZONES[k-1] 上。
 
 export const ZONES = [
   {
@@ -201,19 +208,21 @@ export const ZONES = [
     note: '中央堡垒。棱镜是远程炮台，绕堡垒躲弹幕是这场的核心动作',
   },
   {
-    id: 2, name: '荒原', boss: '幽影', layout: 'open',
-    types: [T_SAND, T_SWAMP, T_SNOW], mainMul: 1.45,
-    note: '几乎无掩体。幽影的跃迁预警圈不能被墙挡住，落点也必须有空间',
-  },
-  {
-    id: 3, name: '干渠', boss: '疾风', layout: 'corridor',
-    types: [T_SAND, T_SNOW, T_SWAMP], mainMul: 1.1,
-    note: '三条走廊。疾风 8 米冲刺在直线通道里威胁最大，横向躲闪要靠侧走廊',
-  },
-  {
-    id: 4, name: '废墟', boss: '铁壁', layout: 'dense',
+    // 磁暴的判定是纯几何穿透，学习点是"断视线"——必须有足够多的转角
+    id: 2, name: '废墟', boss: '磁暴', layout: 'dense',
     types: [T_SWAMP, T_SAND, T_SNOW], mainMul: 1.25,
-    note: '密集巷战。铁壁正面减伤 70%，必须靠转角绕后；沼泽减速让绕后更有代价',
+    note: '密集巷战。磁暴的射线穿透一切掩体，唯一解法是躲到墙后断掉它的视线，密集小掩体给足断点',
+  },
+  {
+    // 炙焰是锥形喷火，学习点是"保持距离"——视线和退路都不能被切碎
+    id: 3, name: '荒原', boss: '炙焰', layout: 'open',
+    types: [T_SAND, T_SWAMP, T_SNOW], mainMul: 1.45,
+    note: '几乎无掩体。炙焰的锥形火焰逼你一直后退，开阔地形保证退路不被墙堵死',
+  },
+  {
+    id: 4, name: '干渠', boss: '重锤', layout: 'corridor',
+    types: [T_SAND, T_SNOW, T_SWAMP], mainMul: 1.1,
+    note: '三条走廊。重锤的曲射落点固定在远处，走廊逼你贴脸进盲区，直线通道放大这段距离差',
   },
   {
     id: 5, name: '蜂巢', boss: '蜂巢', layout: 'ring',
@@ -226,6 +235,7 @@ export const ZONES = [
     note: '棋盘掩体。岩浆把空地切碎之后，等距的缝隙是唯一均匀的落脚点',
   },
   {
+    // 旋转光束必须没有遮挡，否则"卡间隙"变成"看不见却在掉血"
     id: 7, name: '哨塔', boss: '哨戒', layout: 'arena',
     types: [T_SNOW, T_SAND, T_SWAMP], mainMul: 0.85,
     note: '中央半径 50 米全空。旋转光束必须没有遮挡，否则玩家看不懂"卡间隙"',
@@ -236,13 +246,14 @@ export const ZONES = [
     note: '严格左右对称。两只双生各占一侧时，两边的掩体价值完全对等',
   },
   {
-    id: 9, name: '终焉', boss: '终焉', layout: 'cross',
+    // 巢母是"边追边清"，中央要能绕圈，四个分区各自成战场
+    id: 9, name: '终焉', boss: '巢母', layout: 'cross',
     types: [T_SWAMP, T_SAND, T_SNOW], mainMul: 1.4,
-    note: '十字分区。终焉会在三个阶段召唤精英，四个区各自成战场，不会被挤成一堆',
+    note: '十字分区。巢母会一路召唤护卫与蜂群，四个区各自成战场，追母舰时不会被挤成一堆',
   },
 ];
 
-/** 第 n 波属于第几个战区（0 起）。55 波之后循环回训练场 */
+/** 第 n 波属于第几个战区（0 起）。33 波之后循环回训练场（一轮 30 波） */
 export function zoneIndexForWave(n) {
   const w = Math.max(1, Math.floor(n) || 1);
   return Math.floor((w - 1) / WAVES_PER_ZONE) % ZONES.length;
